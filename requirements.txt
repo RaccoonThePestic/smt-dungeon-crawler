@@ -1,0 +1,3 @@
+pygame>=2.5.0
+# Pillow is only needed by tools/generate_placeholders.py; pygame alone runs the game.
+Pillow>=10.0

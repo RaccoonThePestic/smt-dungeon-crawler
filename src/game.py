@@ -1,0 +1,751 @@
+"""Game orchestration: title -> explore -> battle -> win / game over.
+
+States are strings so tests can inspect `game.state` without pygame.
+Keyboard (explore): W/Up forward, S/Down back, A/Left turn left,
+D/Right turn right, Q/E strafe, M automap, F fusion, F5 save, Esc quit.
+Keyboard (battle): Left/Right choose command, Up/Down choose target,
+Enter confirm, Esc back to menu. Submenus use Up/Down + Enter + Esc.
+"""
+from __future__ import annotations
+import logging
+import math
+import random
+
+import pygame
+
+from .assets import AssetManager
+from .audio import AudioManager
+from .battle import Battle, roll_encounter, skill_needs_ally_target
+from .demon import Demon, SKILLS, merged_demon_defs
+from .map import FloorMap
+from .party import Party
+from .player import Player
+from .raycaster import Raycaster
+from .ui import (draw_automap, draw_command_row, draw_log, draw_menu,
+                 draw_panel, draw_party_grid, draw_status, draw_text,
+                 party_grid_slot_rect,
+                 CYAN, DIM, GOLD, GREEN, RED, WHITE)
+
+log = logging.getLogger("smt.game")
+SCREEN_W, SCREEN_H = 960, 540
+BATTLE_MENU = ["FIGHT", "SKILL", "TALK", "ITEM", "FLEE"]
+DEMON_MENU = ["FIGHT", "SKILL", "DEFEND"]
+TALK_MENU = ["Be friendly", "Offer 20 Macca", "Threaten"]
+ENCOUNTER_CHANCE = 1 / 7
+
+# Battle fx (attack animations): colours per skill element, and the
+# party-grid geometry the battle screen uses (must match the
+# draw_party_grid call in _render_battle).
+ELEMENT_COLORS = {
+    "phys": WHITE,
+    "fire": (255, 120, 40),
+    "ice": (120, 220, 255),
+    "elec": (255, 230, 80),
+    "light": (255, 240, 180),
+    "dark": (170, 90, 255),
+}
+PARTY_GRID_X, PARTY_GRID_Y, PARTY_GRID_W, PARTY_GRID_H = 8, 422, 944, 55
+MARKER_MIN_TOP = 6  # the target triangle never starts above this y
+
+
+def target_marker_points(cx, sprite_top_y):
+    """Gold triangle above the target enemy, pointing down at it.
+
+    Normally it sits 22–34px above the sprite's top. A tall / scaled
+    sprite can reach (or pass) the top of the screen, which used to
+    push the triangle off-screen entirely — e.g. a 1.5x Minotaur's
+    top is at y=-42. Clamp it so its top edge stays on screen; for
+    a very tall sprite it overlaps the sprite's top instead of
+    vanishing, which is still clearly pointing at that enemy."""
+    shift = max(0, MARKER_MIN_TOP - (sprite_top_y - 34))
+    top = sprite_top_y - 34 + shift
+    return [(cx, top + 12), (cx - 9, top), (cx + 9, top)]
+
+
+class Game:
+    def __init__(self, assets=None, rng=None):
+        self.assets = assets or AssetManager().load_all()
+        self.demon_defs = merged_demon_defs(self.assets.demon_defs)
+        self.rng = rng or random.Random()
+        self.audio = AudioManager(self.assets)
+        self.raycaster = Raycaster(self.assets)
+        self.party = Party()
+        self.floor_index = 0
+        self.floor_map = self._load_floor(0)
+        self.player = Player()
+        self.player.set_start(self.floor_map)
+        self.state = "title"  # title, explore, battle, fusion, win, gameover
+        self.show_map = False
+        self.log_lines = ["You enter the dungeon. Find the stairs down..."]
+        self.battle = None
+        self.battle_menu_idx = 0
+        self.submenu = None  # None, 'skill', 'talk', 'item', 'heal'
+        self.sub_idx = 0
+        self.pending_skill = None  # skill waiting on an ally pick (Dia)
+        self.skill_sub_idx = 0  # skill-submenu position to return to from 'heal'
+        self.fusion_idx = 0
+        self.fusion_selected = []
+        self.screen = None
+        self.clock = None
+        self.fx = []  # active battle animation effects (see _spawn_fx)
+        self._enemy_screen_pos = {}  # id(enemy) -> (cx, y_bottom, w, h)
+
+    # -- floors ----------------------------------------------------------
+    def _load_floor(self, idx):
+        if idx in self.assets.map_defs:
+            try:
+                return FloorMap.from_json(self.assets.map_defs[idx], floor_index=idx)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("Bad custom map for floor %s: %s; using builtin.", idx + 1, exc)
+        return FloorMap.builtin(idx)
+
+    def descend(self):
+        self.floor_index += 1
+        if self.floor_index > 2:
+            self.floor_index = 2
+        self.floor_map = self._load_floor(self.floor_index)
+        self.player.set_start(self.floor_map)
+        self.log_lines.append(f"You descend to Floor {self.floor_index + 1}. It feels stronger here...")
+
+    # -- encounters / tiles ----------------------------------------------
+    def _after_step(self, moved):
+        if not moved or self.state != "explore":
+            return
+        x, y = self.player.pos
+        idx, chest = self.floor_map.chest_at(x, y)
+        if chest is not None:
+            self.floor_map.opened_chests.add(idx)
+            self.party.add_item(chest["item"])
+            self.log_lines.append(f"Chest! Found {chest['item']}.")
+            self.audio.play_sfx("chest")
+        tile = self.floor_map.tile_at(x, y)
+        if tile == "D":
+            self.descend()
+            return
+        if tile == "B":
+            self.start_boss_battle()
+            return
+        if self.rng.random() < ENCOUNTER_CHANCE:
+            self.start_battle()
+
+    def start_battle(self, enemies=None):
+        enemies = enemies or roll_encounter(self.floor_index, rng=self.rng, data=self.demon_defs)
+        self.battle = Battle(self.party, enemies, rng=self.rng)
+        self.state = "battle"
+        self.submenu = None
+        self.pending_skill = None
+        self.battle_menu_idx = 0
+        self.fx = []
+        self._enemy_screen_pos = {}
+        self.audio.play_sfx("encounter")
+
+    def start_boss_battle(self):
+        boss = Demon("Minotaur", data=self.demon_defs)
+        self.battle = Battle(self.party, [boss], rng=self.rng, is_boss=True)
+        self.battle.log = ["The Minotaur blocks the way!"]
+        self.state = "battle"
+        self.submenu = None
+        self.pending_skill = None
+        self.battle_menu_idx = 0
+        self.fx = []
+        self._enemy_screen_pos = {}
+        self.audio.play_sfx("encounter")
+
+    def _resolve_battle_end(self):
+        if not self.battle:
+            return
+        if self.battle.state == "win":
+            if self.battle.is_boss:
+                self.state = "win"
+                self.log_lines.append("The Minotaur falls. You have conquered the dungeon!")
+            else:
+                self.state = "explore"
+                self.log_lines.extend(self.battle.log[-2:])
+        elif self.battle.state in ("recruited", "fled"):
+            self.state = "explore"
+            self.log_lines.extend(self.battle.log[-2:])
+        elif self.battle.state == "lose":
+            self.state = "gameover"
+
+    # -- input ------------------------------------------------------------
+    def handle_key(self, key):
+        """Headless-friendly input handler; also used by the pygame loop."""
+        if self.state == "title":
+            if key in (pygame.K_RETURN, pygame.K_SPACE):
+                self.state = "explore"
+                self.audio.play_music("dungeon")
+            return
+        if self.state in ("win", "gameover"):
+            if key == pygame.K_r:
+                self.__init__(assets=self.assets, rng=self.rng)
+                self.state = "title"
+            return
+        if self.state == "fusion":
+            self._handle_fusion_key(key)
+            return
+        if self.state == "battle":
+            self._handle_battle_key(key)
+            return
+        # explore
+        moved = False
+        if key in (pygame.K_w, pygame.K_UP):
+            moved = self.player.move_forward(self.floor_map)
+        elif key in (pygame.K_s, pygame.K_DOWN):
+            moved = self.player.move_back(self.floor_map)
+        elif key in (pygame.K_a, pygame.K_LEFT):
+            self.player.turn_left()
+        elif key in (pygame.K_d, pygame.K_RIGHT):
+            self.player.turn_right()
+        elif key == pygame.K_q:
+            moved = self.player.strafe_left(self.floor_map)
+        elif key == pygame.K_e:
+            moved = self.player.strafe_right(self.floor_map)
+        elif key == pygame.K_m:
+            self.show_map = not self.show_map
+            return
+        elif key == pygame.K_f:
+            if len(self.party.demons) >= 2:
+                self.state = "fusion"
+                self.fusion_idx = 0
+                self.fusion_selected = []
+            else:
+                self.log_lines.append("Fusion needs at least 2 demons in your party.")
+            return
+        elif key == pygame.K_F5:
+            from .save import save_game
+            save_game(self.party, self.floor_index, self.player)
+            self.log_lines.append("Game saved.")
+            return
+        elif key == pygame.K_F9:
+            from .save import load_game
+            data = load_game()
+            if data:
+                self.floor_index = data["floor"]
+                self.floor_map = self._load_floor(self.floor_index)
+                self.player.x, self.player.y = data["player"]["x"], data["player"]["y"]
+                self.player.direction = data["player"]["direction"]
+                self.player.sync_view()
+                self.party = Party.from_dict(data["party"], demon_data=self.demon_defs)
+                self.log_lines.append("Game loaded.")
+            return
+        self._after_step(moved)
+
+    def _battle_menu(self):
+        """Menu for whoever's turn it is: Hero or a recruited demon."""
+        actor = self.battle.current_actor() if self.battle else "Hero"
+        return BATTLE_MENU if actor == "Hero" else DEMON_MENU
+
+    def _demon_skill_options(self, demon):
+        """Labels for a demon's SKILL submenu, with MP costs."""
+        skills = self.battle.demon_skill_options(demon)
+        if not skills:
+            return ["(no skills)"]
+        return [f"{s} ({SKILLS[s]['cost']} MP)" for s in skills]
+
+    def _ally_target_options(self):
+        """Labels for the 'heal whom?' picker: Hero + living demons."""
+        labels = [f"Hero  {self.party.hp}/{self.party.max_hp} HP"]
+        for d in self.party.demons:
+            if d.is_alive():
+                labels.append(f"{d.name}  {d.hp}/{d.max_hp} HP")
+        return labels
+
+    def _handle_battle_key(self, key):
+        b = self.battle
+        if b is None:
+            self.state = "explore"
+            return
+        if b.state in ("win", "lose", "recruited", "fled"):
+            if key in (pygame.K_RETURN, pygame.K_SPACE):
+                self._resolve_battle_end()
+            return
+        actor = b.current_actor()
+        is_hero = actor == "Hero"
+        if self.submenu is None:
+            menu = self._battle_menu()
+            # Horizontal command row: Left/Right moves across it;
+            # Up/Down cycles the target enemy.
+            if key == pygame.K_LEFT:
+                self.battle_menu_idx = (self.battle_menu_idx - 1) % len(menu)
+            elif key == pygame.K_RIGHT:
+                self.battle_menu_idx = (self.battle_menu_idx + 1) % len(menu)
+            elif key == pygame.K_UP:
+                b.cycle_target(-1)
+            elif key == pygame.K_DOWN:
+                b.cycle_target(1)
+            elif key == pygame.K_RETURN:
+                choice = menu[self.battle_menu_idx]
+                if is_hero:
+                    if choice == "FIGHT":
+                        b.hero_attack(b.target_idx)
+                    elif choice == "FLEE":
+                        b.hero_flee()
+                    elif choice in ("SKILL", "TALK", "ITEM"):
+                        self.submenu = choice.lower()
+                        self.sub_idx = 0
+                else:
+                    if choice == "FIGHT":
+                        b.demon_attack(actor, b.target_idx)
+                    elif choice == "DEFEND":
+                        b.demon_defend(actor)
+                    elif choice == "SKILL":
+                        self.submenu = "skill"
+                        self.sub_idx = 0
+                if b.state == "menu":
+                    # A new actor's turn: start their menu at the top.
+                    self.battle_menu_idx = 0
+                self._resolve_battle_end()
+            return
+        # submenu open
+        if self.submenu == "skill":
+            options = self.party.skills if is_hero else self._demon_skill_options(actor)
+        elif self.submenu == "talk":
+            options = TALK_MENU
+        elif self.submenu == "heal":
+            options = self._ally_target_options()
+        else:
+            options = [k for k, v in self.party.items.items() if v > 0] or ["(no items)"]
+        if key == pygame.K_UP:
+            self.sub_idx = (self.sub_idx - 1) % len(options)
+        elif key == pygame.K_DOWN:
+            self.sub_idx = (self.sub_idx + 1) % len(options)
+        elif key == pygame.K_ESCAPE:
+            if self.submenu == "heal":
+                # Back to the skill list, on the skill we were picking for.
+                self.submenu = "skill"
+                self.sub_idx = self.skill_sub_idx
+                self.pending_skill = None
+            else:
+                self.submenu = None
+        elif key == pygame.K_RETURN:
+            choice = options[self.sub_idx]
+            if self.submenu == "skill":
+                skill = choice if is_hero else choice.split(" ")[0]
+                if skill != "(no" and skill_needs_ally_target(skill):
+                    # Dia: pick who it heals first.
+                    self.pending_skill = skill
+                    self.skill_sub_idx = self.sub_idx
+                    self.submenu = "heal"
+                    self.sub_idx = 0
+                    return
+                if is_hero:
+                    b.hero_skill(choice, b.target_idx)
+                elif choice != "(no skills)":
+                    b.demon_skill(actor, skill, b.target_idx)
+            elif self.submenu == "heal":
+                if is_hero:
+                    b.hero_skill(self.pending_skill, ally_idx=self.sub_idx)
+                else:
+                    b.demon_skill(actor, self.pending_skill, ally_idx=self.sub_idx)
+                self.pending_skill = None
+            elif self.submenu == "talk":
+                mapping = {"Be friendly": "friendly", "Offer 20 Macca": "gift", "Threaten": "threaten"}
+                b.talk(mapping[choice], b.target_idx)
+            elif self.submenu == "item" and choice != "(no items)":
+                b.hero_item(choice)
+            self.submenu = None
+            if b.state == "menu":
+                self.battle_menu_idx = 0
+            self._resolve_battle_end()
+
+    def _handle_fusion_key(self, key):
+        demons = self.party.demons
+        if key == pygame.K_ESCAPE:
+            self.state = "explore"
+            return
+        if key == pygame.K_UP:
+            self.fusion_idx = (self.fusion_idx - 1) % len(demons)
+        elif key == pygame.K_DOWN:
+            self.fusion_idx = (self.fusion_idx + 1) % len(demons)
+        elif key == pygame.K_RETURN:
+            name = demons[self.fusion_idx].name
+            if name in self.fusion_selected:
+                self.fusion_selected.remove(name)
+            else:
+                self.fusion_selected.append(name)
+            if len(self.fusion_selected) == 2:
+                result = self.party.fuse(*self.fusion_selected)
+                if result:
+                    self.log_lines.append(f"Fusion! {self.fusion_selected[0]} + {self.fusion_selected[1]} = {result.name}!")
+                else:
+                    self.log_lines.append("Those two demons cannot fuse.")
+                self.fusion_selected = []
+                self.state = "explore"
+
+    # -- battle fx (attack animations) ------------------------------------
+    # Cosmetic overlay effects only: actions resolve immediately and
+    # the player can act while an animation plays. Fx never block
+    # input and never change damage, turn order, or state. Each fx is
+    # a dict with "kind", "t" (elapsed seconds) and "dur" (seconds).
+    def _ally_slot(self, name):
+        """Party-grid slot index for an ally name (Hero 0, demons 1+)."""
+        if name == "Hero":
+            return 0
+        for i, d in enumerate(self.party.demons):
+            if d.name == name:
+                return 1 + i
+        return None
+
+    def _grid_slot_rect(self, slot):
+        return party_grid_slot_rect(slot, PARTY_GRID_X, PARTY_GRID_Y,
+                                    PARTY_GRID_W, PARTY_GRID_H)
+
+    def _spawn_fx(self, event, enemy_pos):
+        """Turn one drained battle event into visual fx."""
+        kind = event.get("kind")
+        if kind == "hit":
+            element = event.get("element", "phys")
+            color = ELEMENT_COLORS.get(element, WHITE)
+            if "target_id" in event:
+                # A party member hit an enemy.
+                pos = enemy_pos.get(event["target_id"])
+                if pos is None:
+                    return
+                cx, y_bottom, w, h = pos
+                weak = event.get("weak", False)
+                self.fx.append({"kind": "shake", "target_id": event["target_id"],
+                                "t": 0.0, "dur": 0.35})
+                self.fx.append({"kind": "flash", "target_id": event["target_id"],
+                                "t": 0.0, "dur": 0.15})
+                num_color = GOLD if weak else (color if element != "phys" else WHITE)
+                # Damage numbers / bursts sit above the sprite too, so
+                # clamp them on-screen the same way as the marker:
+                # a tall sprite's top can be above y=0.
+                sprite_top = y_bottom - h
+                self.fx.append({"kind": "number", "layer": "enemy", "x": cx,
+                                "y": max(sprite_top + 6, 10), "text": str(event["damage"]),
+                                "color": num_color, "size": 30 if weak else 22,
+                                "t": 0.0, "dur": 0.55})
+                if element == "phys":
+                    self.fx.append({"kind": "slash", "element": element,
+                                    "cx": cx, "y": max(sprite_top, 0), "w": w, "h": h,
+                                    "t": 0.0, "dur": 0.25})
+                else:
+                    self.fx.append({"kind": "burst", "element": element,
+                                    "cx": cx, "cy": max(y_bottom - h // 2, 70),
+                                    "color": color, "t": 0.0, "dur": 0.5})
+                if weak:
+                    self.fx.append({"kind": "layer_shake", "t": 0.0, "dur": 0.3})
+                slot = self._ally_slot(event["attacker"])
+                if slot is not None:
+                    self.fx.append({"kind": "grid_flash", "slot": slot,
+                                    "color": GOLD, "t": 0.0, "dur": 0.3})
+            else:
+                # A living enemy hit an ally: it lunges toward the
+                # viewer, the ally's square flashes red, and the
+                # damage number rises from that square.
+                attacker_id = event.get("attacker_id")
+                if attacker_id is not None:
+                    self.fx.append({"kind": "lunge", "target_id": attacker_id,
+                                    "t": 0.0, "dur": 0.4})
+                slot = event.get("slot")
+                if slot is not None:
+                    rect = self._grid_slot_rect(slot)
+                    self.fx.append({"kind": "grid_flash", "slot": slot,
+                                    "color": RED, "t": 0.0, "dur": 0.35})
+                    self.fx.append({"kind": "number", "layer": "grid",
+                                    "x": rect.centerx, "y": rect.top - 4,
+                                    "text": str(event["damage"]), "color": RED,
+                                    "size": 22, "t": 0.0, "dur": 0.55})
+        elif kind == "heal":
+            slot = event.get("slot")
+            if slot is None:
+                return
+            rect = self._grid_slot_rect(slot)
+            self.fx.append({"kind": "sparkle", "slot": slot, "t": 0.0, "dur": 0.6})
+            self.fx.append({"kind": "number", "layer": "grid",
+                            "x": rect.centerx, "y": rect.top - 4,
+                            "text": f"+{event['amount']}", "color": GREEN,
+                            "size": 22, "t": 0.0, "dur": 0.6})
+        elif kind == "defend":
+            slot = event.get("slot")
+            if slot is not None:
+                self.fx.append({"kind": "shield", "slot": slot,
+                                "t": 0.0, "dur": 0.5})
+
+    def _enemy_fx_offsets(self):
+        """Per-enemy (dx, dy, flash_alpha) from active shake/lunge/flash fx."""
+        offsets = {}
+        for f in self.fx:
+            kind = f["kind"]
+            if kind not in ("shake", "lunge", "flash"):
+                continue
+            p = f["t"] / f["dur"] if f["dur"] else 1.0
+            dx, dy, alpha = offsets.get(f["target_id"], (0, 0, 0))
+            if kind == "shake":
+                dx += int(6 * (1 - p) * math.sin(f["t"] * 45))
+            elif kind == "lunge":
+                dy += int(25 * math.sin(math.pi * p))
+            else:  # flash
+                alpha = max(alpha, int(180 * (1 - p)))
+            offsets[f["target_id"]] = (dx, dy, alpha)
+        return offsets
+
+    def _layer_shake_x(self):
+        """Horizontal shake of the whole enemy layer (weak hits)."""
+        dx = 0
+        for f in self.fx:
+            if f["kind"] == "layer_shake":
+                p = f["t"] / f["dur"] if f["dur"] else 1.0
+                dx += int(4 * (1 - p) * math.sin(f["t"] * 55))
+        return dx
+
+    @staticmethod
+    def _draw_fx_text(surface, text, x, y, color, size, alpha, progress=0.0):
+        """Centred text that rises ~20px and fades over its life."""
+        font = pygame.font.Font(None, size)
+        surf = font.render(str(text), True, color)
+        surf.set_alpha(max(0, min(255, int(alpha))))
+        surface.blit(surf, (x - surf.get_width() // 2,
+                            y - int(20 * progress)))
+
+    def _draw_enemy_fx(self, surface):
+        """Slash / elemental burst / damage numbers over the enemies."""
+        for f in self.fx:
+            kind = f["kind"]
+            p = f["t"] / f["dur"] if f["dur"] else 1.0
+            if kind == "number" and f.get("layer") == "enemy":
+                alpha = 255 if p < 0.3 else int(255 * (1 - (p - 0.3) / 0.7))
+                self._draw_fx_text(surface, f["text"], f["x"], f["y"],
+                                   f["color"], f["size"], alpha, progress=p)
+            elif kind == "slash":
+                w, h = f["w"], f["h"]
+                overlay = pygame.Surface((w, h), pygame.SRCALPHA)
+                pygame.draw.line(overlay, (255, 255, 255), (0, int(h * 0.15)),
+                                 (w, int(h * 0.85)), 6)
+                pygame.draw.line(overlay, (255, 255, 255), (int(w * 0.25), 0),
+                                 (w, int(h * 0.6)), 3)
+                overlay.set_alpha(int(255 * (1 - p)))
+                surface.blit(overlay, (f["cx"] - w // 2, f["y"]))
+            elif kind == "burst":
+                size = 170
+                overlay = pygame.Surface((size, size), pygame.SRCALPHA)
+                cx = cy = size // 2
+                pygame.draw.circle(overlay, f["color"], (cx, cy),
+                                   int(12 + 60 * p), 3)
+                for i in range(6):
+                    ang = math.radians(i * 60 + 15)
+                    r = 20 + 55 * p
+                    px = int(cx + r * math.cos(ang))
+                    py = int(cy + r * math.sin(ang))
+                    pygame.draw.circle(overlay, f["color"], (px, py), 4)
+                overlay.set_alpha(int(255 * (1 - p)))
+                surface.blit(overlay, (f["cx"] - size // 2, f["cy"] - size // 2))
+
+    def _draw_grid_fx(self, surface):
+        """Flashes, sparkles, shields and numbers over the party grid."""
+        for f in self.fx:
+            kind = f["kind"]
+            p = f["t"] / f["dur"] if f["dur"] else 1.0
+            if kind == "number" and f.get("layer") == "grid":
+                alpha = 255 if p < 0.3 else int(255 * (1 - (p - 0.3) / 0.7))
+                self._draw_fx_text(surface, f["text"], f["x"], f["y"],
+                                   f["color"], f["size"], alpha, progress=p)
+            elif kind == "grid_flash":
+                rect = self._grid_slot_rect(f["slot"])
+                overlay = pygame.Surface(rect.size, pygame.SRCALPHA)
+                overlay.fill((*f["color"], int(150 * (1 - p))))
+                surface.blit(overlay, rect)
+            elif kind == "sparkle":
+                rect = self._grid_slot_rect(f["slot"])
+                overlay = pygame.Surface(rect.size, pygame.SRCALPHA)
+                cx, cy = rect.w // 2, rect.h // 2
+                rise = int(16 * p)
+                for ox, oy in ((-28, -8), (0, -18), (28, -4), (-8, 8)):
+                    x, y = cx + ox, cy + oy - rise
+                    pygame.draw.line(overlay, GREEN, (x - 5, y), (x + 5, y), 2)
+                    pygame.draw.line(overlay, GREEN, (x, y - 5), (x, y + 5), 2)
+                overlay.set_alpha(int(255 * (1 - p)))
+                surface.blit(overlay, rect)
+            elif kind == "shield":
+                rect = self._grid_slot_rect(f["slot"])
+                overlay = pygame.Surface(rect.size, pygame.SRCALPHA)
+                cx, cy = rect.w // 2, rect.h // 2
+                radius = int(12 + (rect.w // 2 - 12) * p)
+                pygame.draw.circle(overlay, (120, 180, 255), (cx, cy),
+                                   max(1, radius), 3)
+                overlay.set_alpha(int(255 * (1 - p)))
+                surface.blit(overlay, rect)
+
+    # -- rendering --------------------------------------------------------
+    def render(self, surface):
+        surface.fill((0, 0, 0))
+        if self.state == "title":
+            draw_text(surface, "SHIN MEGAMI TENSEI", 240, 140, GOLD, 48)
+            draw_text(surface, "— style dungeon crawler —", 320, 200, CYAN, 24)
+            draw_text(surface, "A fan-made tribute. Not affiliated with Atlus.", 300, 230, (150, 150, 170), 18)
+            draw_text(surface, "Press ENTER to enter the dungeon", 300, 300, WHITE, 24)
+            draw_text(surface, "WASD move / turn  Q,E strafe  M map  F fusion  F5 save", 240, 340, WHITE, 20)
+            draw_text(surface, "Talk to demons. Recruit them. Fuse them. Beat the Minotaur.", 220, 370, WHITE, 20)
+            return
+        if self.state in ("win", "gameover"):
+            msg = "YOU CONQUERED THE DUNGEON!" if self.state == "win" else "GAME OVER"
+            draw_text(surface, msg, 280, 200, GOLD if self.state == "win" else RED, 36)
+            draw_text(surface, "Press R to restart", 380, 260, WHITE, 22)
+            return
+        if self.state == "battle":
+            self._render_battle(surface)
+            return
+        if self.state == "fusion":
+            draw_panel(surface, pygame.Rect(200, 100, 560, 340))
+            draw_text(surface, "DEMON FUSION — pick two demons", 240, 120, GOLD, 24)
+            draw_menu(surface, [f"{d.name}  Lv.{d.level}  HP {d.hp}/{d.max_hp}" for d in self.party.demons],
+                      self.fusion_idx, 240, 170)
+            draw_text(surface, f"Selected: {', '.join(self.fusion_selected) or '—'}", 240, 380, CYAN, 20)
+            draw_text(surface, "ENTER select  ESC cancel", 240, 410, WHITE, 18)
+            return
+        # explore
+        view = pygame.Rect(0, 0, SCREEN_W, 380)
+        sub = surface.subsurface(view)
+        self.raycaster.render(sub, self.floor_map, self.player)
+        draw_status(surface, self.party, self.player, self.floor_index, x=8, y=388, w=560)
+        # Log in the bottom-right panel.
+        draw_panel(surface, pygame.Rect(580, 388, 372, 130))
+        for i, line in enumerate(self.log_lines[-5:]):
+            draw_text(surface, line, 590, 396 + i * 26, WHITE, 17)
+        draw_text(surface, "WASD move  Q/E strafe  M map  F fusion  F5 save", 580, 522, DIM, 16)
+        if self.show_map:
+            draw_automap(surface, self.floor_map, self.player, x=620, y=20)
+
+    def _render_battle(self, surface):
+        # Layout (960x540): enemies 0..~220, command row 228..258,
+        # prompt bar 262..288, log/submenu 290..420, party grid 422..538.
+        # The battle happens *inside* the dungeon: the raycast view is
+        # rendered behind the enemies (frozen — Game.update only
+        # advances transitions in explore), and the opaque battle UI
+        # covers the lower part of it. No separate battle scene.
+        view = pygame.Rect(0, 0, SCREEN_W, 380)
+        sub = surface.subsurface(view)
+        self.raycaster.render(sub, self.floor_map, self.player)
+        b = self.battle
+        if b:
+            living = [e for e in b.enemies if e.is_alive()]
+            # Centre the group, so one enemy stands in the middle
+            # instead of off to the left; each sprite is bottom-anchored
+            # at y=198, so tall / wide / scaled sprites all stand on
+            # the same ground line instead of floating or squashing.
+            slot_w = 200
+            group_w = len(living) * slot_w
+            start_x = (surface.get_width() - group_w) // 2
+            target = b._target() if living else None
+            # Current-frame enemy positions, for fx spawning. A target
+            # that just died is not in here, so fall back to last
+            # frame's positions for it. Drain BEFORE rebuilding the
+            # stored positions, so dying targets still resolve.
+            cur_pos = {}
+            for i, enemy in enumerate(living):
+                info = self.assets.demon_sprite_info(enemy)
+                # Base 160px, times the demon's sprite_scale (demons.json).
+                # The 128x128 canvas already preserves the art's aspect
+                # ratio, so scaling it uniformly cannot stretch it.
+                w = max(1, int(160 * info["scale"]))
+                h = max(1, int(160 * info["scale"]))
+                cx = start_x + i * slot_w + slot_w // 2
+                cur_pos[id(enemy)] = (cx, 198 + info["offset_y"], w, h)
+            enemy_pos = dict(self._enemy_screen_pos)
+            enemy_pos.update(cur_pos)
+            for event in b.drain_events():
+                self._spawn_fx(event, enemy_pos)
+            offsets = self._enemy_fx_offsets()
+            layer_dx = self._layer_shake_x()
+            self._enemy_screen_pos = cur_pos
+            for i, enemy in enumerate(living):
+                info = self.assets.demon_sprite_info(enemy)
+                sprite = info["surface"]
+                w = max(1, int(160 * info["scale"]))
+                h = max(1, int(160 * info["scale"]))
+                scaled = pygame.transform.scale(sprite, (w, h))
+                cx, y_bottom, _, _ = cur_pos[id(enemy)]
+                dx, dy, flash_alpha = offsets.get(id(enemy), (0, 0, 0))
+                draw_cx = cx + layer_dx + dx
+                x = draw_cx - w // 2
+                y = y_bottom - h + dy
+                surface.blit(scaled, (x, y))
+                # Gold marker above the selected target (clamped
+                # on-screen for tall sprites — see target_marker_points).
+                # Drawn after the sprite, so a clamped marker that
+                # overlaps a very tall sprite stays visible on top
+                # of it instead of being painted over.
+                if enemy is target:
+                    pygame.draw.polygon(surface, GOLD,
+                                        target_marker_points(draw_cx, y))
+                if flash_alpha > 0:
+                    flash = pygame.Surface((w, h), pygame.SRCALPHA)
+                    flash.fill((255, 255, 255, flash_alpha))
+                    surface.blit(flash, (x, y))
+                label = f"{enemy.name}  HP {enemy.hp}/{enemy.max_hp}"
+                draw_text(surface, label, draw_cx - len(label) * 5, 204, WHITE, 20)
+            self._draw_enemy_fx(surface)
+            ended = b.state in ("win", "lose", "recruited", "fled")
+            # Prompt bar: what to do / outcome.
+            draw_panel(surface, pygame.Rect(8, 262, 944, 26))
+            if ended:
+                draw_text(surface, "Press ENTER to continue", 16, 266, GOLD, 18)
+            else:
+                actor = b.current_actor()
+                if self.submenu == "heal":
+                    prompt = f"Heal whom with {self.pending_skill}?"
+                elif actor == "Hero":
+                    prompt = "What will you do?"
+                else:
+                    guard = " [GUARDING]" if getattr(actor, "guarding", False) else ""
+                    prompt = f"{actor.name}'s turn — what will you do?{guard}"
+                draw_text(surface, prompt, 16, 266, WHITE, 18)
+                if target is not None and self.submenu != "heal":
+                    draw_text(surface, f"Target: {target.name}  (Up/Down to change)",
+                              640, 267, CYAN, 16)
+            if not ended:
+                # Horizontal command row (Left/Right), then either the
+                # log or an open submenu in the band below it.
+                draw_command_row(surface, self._battle_menu(), self.battle_menu_idx,
+                                 8, 228, 944, h=30)
+                if self.submenu:
+                    if self.submenu == "skill":
+                        actor = b.current_actor()
+                        options = self.party.skills if actor == "Hero" else self._demon_skill_options(actor)
+                    elif self.submenu == "talk":
+                        options = TALK_MENU
+                    elif self.submenu == "heal":
+                        options = self._ally_target_options()
+                    else:
+                        options = [k for k, v in self.party.items.items() if v > 0] or ["(no items)"]
+                    draw_panel(surface, pygame.Rect(8, 290, 340, 130))
+                    draw_menu(surface, options, self.sub_idx, 24, 298, size=19)
+                else:
+                    draw_log(surface, b.log, x=8, y=290, w=944)
+            # Party grid across the bottom, current actor highlighted.
+            draw_party_grid(surface, self.party, PARTY_GRID_X, PARTY_GRID_Y,
+                            PARTY_GRID_W, slot_h=PARTY_GRID_H,
+                            highlight_name=b.current_actor_name() if b.state == "menu" else None)
+            self._draw_grid_fx(surface)
+
+    def update(self, dt):
+        """Advance battle fx (in every state) and view transitions
+        (turn/step sweep, explore only) by dt seconds."""
+        for f in self.fx:
+            f["t"] += dt
+        self.fx = [f for f in self.fx if f["t"] < f["dur"]]
+        if self.state == "explore":
+            self.player.update(dt)
+
+    # -- main loop ---------------------------------------------------------
+    def run(self):
+        pygame.init()
+        self.screen = pygame.display.set_mode((SCREEN_W, SCREEN_H))
+        pygame.display.set_caption("SMT-style Dungeon Crawler")
+        self.clock = pygame.time.Clock()
+        running = True
+        while running:
+            dt = self.clock.tick(30) / 1000.0
+            for event in pygame.event.get():
+                if event.type == pygame.QUIT:
+                    running = False
+                elif event.type == pygame.KEYDOWN:
+                    if event.key == pygame.K_ESCAPE and self.state == "explore":
+                        running = False
+                    else:
+                        self.handle_key(event.key)
+            self.update(dt)
+            self.render(self.screen)
+            pygame.display.flip()
+        pygame.quit()

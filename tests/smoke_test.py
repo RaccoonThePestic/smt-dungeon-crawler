@@ -1,0 +1,801 @@
+#!/usr/bin/env python3
+"""Headless smoke test: run with
+    SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy python -m tests.smoke_test
+from the project root, or: python tests/smoke_test.py
+
+Covers: startup/title, movement/turning, rendering a frame,
+a full battle, demon recruitment via Talk, fusion, and the
+boss-to-win path (simulated by fighting the Minotaur with a
+strong party in the test harness).
+"""
+import importlib.util
+import json
+import os
+import random
+import shutil
+import sys
+import tempfile
+import unittest
+
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+import pygame  # noqa: E402
+
+from src.assets import AssetManager  # noqa: E402
+from src.battle import Battle, roll_encounter  # noqa: E402
+from src.demon import Demon, merged_demon_defs  # noqa: E402
+from src.game import Game  # noqa: E402
+from src.map import FloorMap  # noqa: E402
+from src.party import Party  # noqa: E402
+
+
+class SmokeTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        pygame.init()
+        pygame.display.set_mode((960, 540))
+
+    def test_assets_load_without_crash(self):
+        assets = AssetManager().load_all()
+        inv = assets.list_inventory()
+        self.assertIn("stone", inv["wall_textures"])
+        self.assertIn("pixie", inv["demon_sprites"])
+        # Mothman now ships with a placeholder sprite and real stats,
+        # so it loads as itself instead of falling back to a ghost.
+        self.assertIn("mothman", inv["demon_sprites"])
+        sprite = assets.demon_sprite(Demon("Mothman", data=merged_demon_defs(assets.demon_defs)))
+        self.assertIsNotNone(sprite)
+
+    def test_title_movement_and_render(self):
+        game = Game(rng=random.Random(1))
+        self.assertEqual(game.state, "title")
+        game.handle_key(pygame.K_RETURN)
+        self.assertEqual(game.state, "explore")
+        start = game.player.pos
+        # Turn first (turning cannot trigger an encounter).
+        game.handle_key(pygame.K_d)  # turn right
+        self.assertEqual(game.player.direction, 2)
+        game.handle_key(pygame.K_a)
+        self.assertEqual(game.player.direction, 1)
+        # Automap toggle (before moving, so we are still in explore).
+        game.handle_key(pygame.K_m)
+        self.assertTrue(game.show_map)
+        # Then move; a random encounter may start a battle, which is fine.
+        game.handle_key(pygame.K_w)
+        self.assertIn(game.state, ("explore", "battle"))
+        # Render one frame without error, in either state.
+        surf = pygame.Surface((960, 540))
+        game.render(surf)
+
+    def test_audio_music_and_sfx(self):
+        # Verifies the starter audio end-to-end through the game, not
+        # just by decoding the files: music starts on leaving the
+        # title screen, stays playing into battle, and both SFX load
+        # and play via the game's own chest / encounter paths.
+        game = Game(rng=random.Random(1))
+        self.assertTrue(game.audio.enabled)
+        self.assertIn("dungeon", game.assets.music)
+        self.assertIn("chest", game.assets.sfx)
+        self.assertIn("encounter", game.assets.sfx)
+        game.handle_key(pygame.K_RETURN)
+        self.assertEqual(game.state, "explore")
+        self.assertTrue(pygame.mixer.music.get_busy())
+        # Chest path: stand on the first chest tile and step.
+        chest = game.floor_map.chests[0]
+        game.player.x, game.player.y = chest["x"], chest["y"]
+        game._after_step(True)
+        self.assertIn(0, game.floor_map.opened_chests)
+        self.assertIn("chest", game.audio._sounds)
+        # Encounter path: starting a battle plays the encounter sting
+        # and the music keeps looping underneath it.
+        game.start_battle()
+        self.assertEqual(game.state, "battle")
+        self.assertIn("encounter", game.audio._sounds)
+        self.assertTrue(pygame.mixer.music.get_busy())
+
+    def test_full_battle(self):
+        party = Party()
+        party.attack = 30  # strong enough to finish quickly in test
+        battle = Battle(party, [Demon("Slime"), Demon("Pixie")], rng=random.Random(2))
+        for _ in range(30):
+            if battle.state != "menu":
+                break
+            battle.hero_attack(0)
+        self.assertIn(battle.state, ("win", "lose", "recruited", "fled"))
+        self.assertEqual(battle.state, "win")
+        self.assertGreater(party.macca, 100)
+
+    def test_recruitment_via_talk(self):
+        party = Party()
+        party.macca = 500
+        battle = Battle(party, [Demon("Pixie")], rng=random.Random(3))
+        battle.talk("gift")   # +2 mood, should recruit immediately
+        self.assertEqual(battle.state, "recruited")
+        self.assertEqual(len(party.demons), 1)
+        self.assertEqual(party.demons[0].name, "Pixie")
+
+    def test_fusion(self):
+        party = Party()
+        party.recruit(Demon("Pixie"))
+        party.recruit(Demon("Jack Frost"))
+        result = party.fuse("Pixie", "Jack Frost")
+        self.assertIsNotNone(result)
+        self.assertEqual(result.name, "Pyro Jack")
+        self.assertEqual(len(party.demons), 1)
+
+    def _battle_with_allies(self):
+        party = Party()
+        party.attack = 30
+        pixie = Demon("Pixie")
+        jack = Demon("Jack Frost")
+        party.recruit(pixie)
+        party.recruit(jack)
+        battle = Battle(party, [Demon("Slime"), Demon("Pixie")], rng=random.Random(2))
+        return party, pixie, jack, battle
+
+    def test_demon_ally_controlled(self):
+        # Demons no longer auto-attack: after the Hero acts, it is
+        # Pixie's turn (not an auto-attack), then Jack Frost's, then
+        # the enemy turn, then back to the Hero.
+        party, pixie, jack, battle = self._battle_with_allies()
+        slime = battle.enemies[0]
+        battle.hero_attack(0)
+        self.assertEqual(battle.state, "menu")
+        self.assertEqual(battle.current_actor_name(), "Pixie")
+        # Only the Hero has hit the Slime so far: 38 - int(30 - 1.5) = 10.
+        self.assertEqual(slime.hp, 10)
+        self.assertTrue(battle.demon_attack(pixie, 0))
+        self.assertEqual(battle.current_actor_name(), "Jack Frost")
+        self.assertLess(slime.hp, 10)
+        self.assertTrue(battle.demon_skill(jack, "Bufu", 0))
+        # Jack Frost acted last, so the enemy turn ran and it is the
+        # Hero's turn again; all three actors damaged the enemies.
+        self.assertEqual(battle.state, "menu")
+        self.assertEqual(battle.current_actor_name(), "Hero")
+        self.assertLess(sum(e.hp for e in battle.enemies), 38 + 28)
+
+    def test_demon_skill_uses_demon_mp(self):
+        party, pixie, jack, battle = self._battle_with_allies()
+        hero_mp = party.mp
+        battle.hero_attack(0)
+        self.assertTrue(battle.demon_attack(pixie, 0))
+        self.assertTrue(battle.demon_skill(jack, "Bufu", 0))
+        self.assertEqual(jack.mp, 18)  # 22 - 4 for Bufu
+        self.assertEqual(party.mp, hero_mp)
+
+    def test_demon_defend(self):
+        party, pixie, jack, battle = self._battle_with_allies()
+        battle.hero_attack(0)
+        self.assertTrue(battle.demon_defend(pixie))
+        # Pixie guarded and the turn advanced to Jack Frost (the
+        # enemy turn hasn't run yet, so the guard is still up).
+        self.assertTrue(pixie.guarding)
+        self.assertEqual(battle.current_actor_name(), "Jack Frost")
+        # Jack Frost acts, the enemy turn runs, and the guard clears.
+        self.assertTrue(battle.demon_attack(jack, 0))
+        self.assertEqual(battle.current_actor_name(), "Hero")
+        self.assertFalse(pixie.guarding)
+
+    def test_target_selection(self):
+        party = Party()
+        battle = Battle(party, [Demon("Slime"), Demon("Pixie")], rng=random.Random(2))
+        slime, pixie_enemy = battle.enemies
+        self.assertEqual(battle.cycle_target(1), 1)
+        battle.hero_attack()  # no arg: uses the shared target_idx
+        self.assertEqual(slime.hp, slime.max_hp)
+        self.assertLess(pixie_enemy.hp, pixie_enemy.max_hp)
+        # Out-of-turn demon actions do nothing and don't crash.
+        ally = Demon("Pixie")
+        party.recruit(ally)
+        self.assertFalse(battle.demon_attack(ally, 0))
+        self.assertFalse(battle.demon_defend(ally))
+
+    def test_dia_heals_chosen_ally(self):
+        party = Party()
+        pixie = Demon("Pixie")
+        party.recruit(pixie)
+        battle = Battle(party, [Demon("Slime")], rng=random.Random(2))
+        party.hp = 20            # Hero hurt
+        pixie.hp = 5             # Pixie hurt worse
+        hero_mp_before = party.mp
+        battle.hero_skill("Dia", ally_idx=1)  # heal Pixie, not the Hero
+        self.assertEqual(party.hp, 20)
+        self.assertEqual(pixie.hp, min(pixie.max_hp, 5 + 25))
+        self.assertEqual(party.mp, hero_mp_before - 5)
+        # Next actor is Pixie: the Hero's turn ended.
+        self.assertEqual(battle.current_actor_name(), "Pixie")
+
+    def test_dia_default_heals_hero(self):
+        party = Party()
+        party.recruit(Demon("Pixie"))  # so the enemy turn hasn't run
+        # yet when the Hero finishes, and the heal is exact
+        battle = Battle(party, [Demon("Slime")], rng=random.Random(2))
+        party.hp = 20
+        battle.hero_skill("Dia")  # no ally_idx: Hero, as before
+        self.assertEqual(party.hp, 45)
+
+    def test_demon_dia_heals_chosen_ally(self):
+        party = Party()
+        pixie = Demon("Pixie")
+        party.recruit(pixie)
+        party.recruit(Demon("Jack Frost"))  # a second demon, so the
+        # enemy turn hasn't run yet when Pixie finishes healing
+        battle = Battle(party, [Demon("Slime")], rng=random.Random(2))
+        battle.hero_attack(0)  # Hero acts first, so it is Pixie's turn
+        self.assertEqual(battle.current_actor_name(), "Pixie")
+        party.hp = 15
+        pixie.hp = 5
+        pixie_mp_before = pixie.mp
+        self.assertTrue(battle.demon_skill(pixie, "Dia", ally_idx=0))  # heal Hero
+        self.assertEqual(party.hp, 40)
+        self.assertEqual(pixie.hp, 5)
+        self.assertEqual(pixie.mp, pixie_mp_before - 5)
+        self.assertEqual(battle.current_actor_name(), "Jack Frost")
+
+    def test_enemies_attack_once_per_round(self):
+        # Regression test: the enemy turn runs exactly once per round,
+        # after the LAST party member acts — never after each member.
+        # Two Minotaurs (180 HP each) survive the whole test, so the
+        # enemy turn is always two hits; the Hero has boosted HP so
+        # nobody dies mid-test and the counts stay exact.
+        party = Party()
+        pixie = Demon("Pixie")
+        jf = Demon("Jack Frost")
+        party.recruit(pixie)
+        party.recruit(jf)
+        party.max_hp = 500
+        party.hp = 500
+        battle = Battle(party, [Demon("Minotaur"), Demon("Minotaur")],
+                        rng=random.Random(2))
+
+        def enemy_hits():
+            # Only lines where an ENEMY hits a party member.
+            # (Demon skill lines read "Pixie's Zio hits Slime..." and
+            # must not be counted.)
+            return sum(1 for line in battle.log
+                       if " hits Hero for " in line
+                       or " hits Pixie for " in line
+                       or " hits Jack Frost for " in line)
+
+        self.assertEqual(enemy_hits(), 0)
+        battle.hero_attack(0)
+        self.assertEqual(battle.current_actor_name(), "Pixie")
+        self.assertEqual(enemy_hits(), 0)
+        battle.demon_attack(pixie, 0)
+        self.assertEqual(battle.current_actor_name(), "Jack Frost")
+        self.assertEqual(enemy_hits(), 0)
+        battle.demon_attack(jf, 0)
+        self.assertEqual(battle.current_actor_name(), "Hero")
+        self.assertEqual(enemy_hits(), 2)  # one hit per living enemy
+        # Round 2, skills and DEFEND included: same pattern.
+        battle.hero_skill("Agi", 0)
+        self.assertEqual(enemy_hits(), 2)
+        battle.demon_skill(pixie, "Zio", 0)
+        self.assertEqual(enemy_hits(), 2)
+        battle.demon_defend(jf)
+        self.assertEqual(battle.current_actor_name(), "Hero")
+        self.assertEqual(enemy_hits(), 4)  # exactly one more enemy turn
+
+    def test_battle_events(self):
+        party = Party()
+        pixie = Demon("Pixie")
+        jf = Demon("Jack Frost")
+        party.recruit(pixie)
+        party.recruit(jf)
+        battle = Battle(party, [Demon("Slime"), Demon("Slime")], rng=random.Random(2))
+        battle.hero_attack(0)
+        events = battle.drain_events()
+        self.assertEqual(len(events), 1)
+        hit = events[0]
+        self.assertEqual(hit["kind"], "hit")
+        self.assertEqual(hit["attacker"], "Hero")
+        self.assertEqual(hit["target"], "Slime")
+        self.assertGreater(hit["damage"], 0)
+        self.assertEqual(hit["element"], "phys")
+        # Zio from Pixie: elemental hit event.
+        battle.demon_skill(pixie, "Zio", 0)
+        events = battle.drain_events()
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["element"], "elec")
+        self.assertEqual(events[0]["attacker"], "Pixie")
+        # Jack Frost defends, then the enemy turn: one defend event
+        # plus one hit event per living enemy.
+        battle.demon_defend(jf)
+        events = battle.drain_events()
+        self.assertEqual(events[0]["kind"], "defend")
+        self.assertEqual(events[0]["actor"], "Jack Frost")
+        self.assertEqual(sum(1 for e in events if e["kind"] == "hit"), 2)
+        # Dia: a heal event naming the chosen target.
+        party.hp = 20
+        pixie.hp = 5
+        battle2 = Battle(party, [Demon("Slime")], rng=random.Random(2))
+        battle2.hero_skill("Dia", ally_idx=1)
+        events = battle2.drain_events()
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["kind"], "heal")
+        self.assertEqual(events[0]["target"], "Pixie")
+        self.assertGreater(events[0]["amount"], 0)
+        # drain_events clears the list.
+        self.assertEqual(battle2.drain_events(), [])
+
+    def test_attack_fx_spawn_and_expire(self):
+        game = Game(rng=random.Random(2))
+        game.handle_key(pygame.K_RETURN)
+        game.party.recruit(Demon("Pixie"))
+        game.start_battle([Demon("Slime"), Demon("Slime")])
+        surf = pygame.Surface((960, 540))
+        game.handle_key(pygame.K_RETURN)  # Hero FIGHT
+        game.render(surf)  # drains events into fx
+        self.assertGreater(len(game.fx), 0)
+        self.assertTrue(any(f["kind"] == "slash" for f in game.fx))
+        self.assertTrue(any(f["kind"] == "number" for f in game.fx))
+        game.update(0.15)  # mid-animation frame
+        game.render(surf)  # rendering with active fx must not crash
+        game.update(1.0)
+        self.assertEqual(game.fx, [])
+
+    def test_skill_fx_element(self):
+        game = Game(rng=random.Random(2))
+        game.handle_key(pygame.K_RETURN)
+        pixie = Demon("Pixie")
+        game.party.recruit(pixie)
+        game.start_battle([Demon("Slime")])
+        surf = pygame.Surface((960, 540))
+        game.handle_key(pygame.K_RETURN)  # Hero FIGHT -> Pixie's turn
+        game.handle_key(pygame.K_RIGHT)   # SKILL
+        game.handle_key(pygame.K_RETURN)  # open skill submenu
+        game.handle_key(pygame.K_DOWN)    # Dia -> Zio
+        game.handle_key(pygame.K_RETURN)  # cast Zio
+        game.render(surf)
+        bursts = [f for f in game.fx if f["kind"] == "burst"]
+        self.assertEqual(len(bursts), 1)
+        self.assertEqual(bursts[0]["element"], "elec")
+
+    def test_dia_target_picker_ui(self):
+        # Hero -> SKILL -> Dia opens the "heal whom?" picker; picking
+        # Pixie heals her and advances to her turn.
+        game = Game(rng=random.Random(1))
+        game.handle_key(pygame.K_RETURN)
+        pixie = Demon("Pixie")
+        game.party.recruit(pixie)
+        game.party.hp = 20
+        pixie.hp = 5
+        game.start_battle([Demon("Slime"), Demon("Slime")])
+        self.assertEqual(game.battle.current_actor_name(), "Hero")
+        game.handle_key(pygame.K_RIGHT)  # FIGHT -> SKILL
+        game.handle_key(pygame.K_RETURN)  # open skill submenu
+        self.assertEqual(game.submenu, "skill")
+        # Hero skills are ["Agi", "Dia"]: move to Dia and pick it.
+        game.handle_key(pygame.K_DOWN)
+        game.handle_key(pygame.K_RETURN)
+        self.assertEqual(game.submenu, "heal")
+        self.assertEqual(game.pending_skill, "Dia")
+        game.handle_key(pygame.K_DOWN)  # Hero -> Pixie
+        game.handle_key(pygame.K_RETURN)
+        self.assertIsNone(game.submenu)
+        self.assertEqual(pixie.hp, min(pixie.max_hp, 5 + 25))
+        self.assertEqual(game.party.hp, 20)
+        self.assertEqual(game.battle.current_actor_name(), "Pixie")
+        surf = pygame.Surface((960, 540))
+        game.render(surf)  # demon turn renders fine after the heal
+
+    def test_dia_picker_escape_goes_back_to_skills(self):
+        game = Game(rng=random.Random(1))
+        game.handle_key(pygame.K_RETURN)
+        game.start_battle([Demon("Slime")])
+        game.handle_key(pygame.K_RIGHT)
+        game.handle_key(pygame.K_RETURN)
+        game.handle_key(pygame.K_DOWN)  # Dia
+        game.handle_key(pygame.K_RETURN)
+        self.assertEqual(game.submenu, "heal")
+        game.handle_key(pygame.K_ESCAPE)
+        self.assertEqual(game.submenu, "skill")
+        self.assertIsNone(game.pending_skill)
+        # The Hero still has their turn and can pick something else.
+        self.assertEqual(game.battle.current_actor_name(), "Hero")
+
+    def test_party_slots(self):
+        from src.ui import party_slots
+        party = Party()
+        slots = party_slots(party)
+        self.assertEqual(len(slots), 6)
+        self.assertEqual(slots[0]["name"], "Hero")
+        self.assertTrue(all(s is None for s in slots[1:]))
+        party.recruit(Demon("Pixie"))
+        party.recruit(Demon("Jack Frost"))
+        slots = party_slots(party)
+        self.assertEqual([s["name"] if s else None for s in slots],
+                         ["Hero", "Pixie", "Jack Frost", None, None, None])
+        party.recruit(Demon("Zombie"))
+        party.recruit(Demon("Angel"))
+        slots = party_slots(party)
+        self.assertEqual(len([s for s in slots if s]), 5)
+        self.assertIsNone(slots[5])
+
+    def test_party_grid_renders(self):
+        from src.ui import draw_party_grid
+        surf = pygame.Surface((960, 540))
+        party = Party()
+        draw_party_grid(surf, party, 8, 422, 944, slot_h=55)
+        party.recruit(Demon("Pixie"))
+        party.recruit(Demon("Jack Frost"))
+        party.recruit(Demon("Zombie"))
+        party.recruit(Demon("Angel"))
+        party.demons[0].hp = 0  # a fallen demon: empty HP bar, no crash
+        draw_party_grid(surf, party, 8, 422, 944, slot_h=55,
+                        highlight_name="Jack Frost")
+        # Explore screen renders with the new status area.
+        game = Game(rng=random.Random(1))
+        game.handle_key(pygame.K_RETURN)
+        game.render(surf)
+
+    def test_battle_ui_renders(self):
+        # Horizontal command row: Left/Right moves across it;
+        # Up/Down cycles the target.
+        game = Game(rng=random.Random(1))
+        game.party.recruit(Demon("Pixie"))
+        game.state = "explore"
+        game.start_battle(enemies=[Demon("Slime"), Demon("Pixie")])
+        surf = pygame.Surface((960, 540))
+        game.render(surf)  # hero turn, party grid + command row
+        self.assertEqual(game.battle_menu_idx, 0)
+        game.handle_key(pygame.K_RIGHT)
+        self.assertEqual(game.battle_menu_idx, 1)
+        game.handle_key(pygame.K_LEFT)
+        self.assertEqual(game.battle_menu_idx, 0)
+        self.assertEqual(game.battle.target_idx, 0)
+        game.handle_key(pygame.K_DOWN)
+        self.assertEqual(game.battle.target_idx, 1)
+        game.handle_key(pygame.K_UP)
+        self.assertEqual(game.battle.target_idx, 0)
+        # Hero attacks -> Pixie's turn renders with the demon menu.
+        game.handle_key(pygame.K_RETURN)
+        self.assertEqual(game.battle.current_actor_name(), "Pixie")
+        game.render(surf)
+        # Pixie opens the skill submenu, renders, Esc closes it.
+        game.handle_key(pygame.K_RIGHT)  # SKILL
+        game.handle_key(pygame.K_RETURN)
+        self.assertEqual(game.submenu, "skill")
+        game.render(surf)
+        game.handle_key(pygame.K_ESCAPE)
+        self.assertIsNone(game.submenu)
+
+    def test_mothman_fusion(self):
+        # Mothman is part of fusion now, both ways: Pixie + Zombie
+        # (Floor 1 + Floor 2 recruits) makes Mothman before Floor 3,
+        # and a recruited Mothman + Pixie makes High Pixie.
+        party = Party()
+        party.recruit(Demon("Pixie"))
+        party.recruit(Demon("Zombie"))
+        result = party.fuse("Pixie", "Zombie")
+        self.assertIsNotNone(result)
+        self.assertEqual(result.name, "Mothman")
+        self.assertEqual(result.skills, ["Zio"])
+        self.assertEqual(len(party.demons), 1)
+        party.recruit(Demon("Pixie"))
+        result = party.fuse("Pixie", "Mothman")
+        self.assertIsNotNone(result)
+        self.assertEqual(result.name, "High Pixie")
+        self.assertEqual(len(party.demons), 1)
+
+    def test_boss_win_path(self):
+        party = Party()
+        party.attack = 60
+        party.max_hp = 500
+        party.hp = 500
+        battle = Battle(party, [Demon("Minotaur")], rng=random.Random(4), is_boss=True)
+        for _ in range(30):
+            if battle.state != "menu":
+                break
+            battle.hero_attack(0)
+        self.assertEqual(battle.state, "win")
+        # Game-level: boss win -> win state
+        game = Game(rng=random.Random(4))
+        game.state = "explore"
+        game.start_boss_battle()
+        # Boss fight plays the same encounter sting as random battles.
+        self.assertIn("encounter", game.audio._sounds)
+        game.party.attack = 60
+        game.party.max_hp = 500
+        game.party.hp = 500
+        for _ in range(30):
+            if game.battle.state != "menu":
+                break
+            game.battle.hero_attack(0)
+        game._resolve_battle_end()
+        self.assertEqual(game.state, "win")
+
+    def test_maps_and_chests(self):
+        for i in range(3):
+            m = FloorMap.builtin(i)
+            self.assertEqual(m.w, 14)
+            self.assertTrue(m.is_wall(0, 0))
+            self.assertFalse(m.is_wall(*m.start))
+
+    def test_automap_does_not_crash(self):
+        # Regression: floors 1 and 3 used to be ragged (middle rows
+        # 13 wide, not 14), so draw_automap -> tile_at(13, y) raised
+        # IndexError the moment M was pressed on floor 1.
+        for i in range(3):
+            m = FloorMap.builtin(i)
+            self.assertEqual([len(r) for r in m.grid], [14] * 14)
+        game = Game(rng=random.Random(1))
+        game.handle_key(pygame.K_RETURN)
+        surf = pygame.Surface((960, 540))
+        game.handle_key(pygame.K_m)
+        self.assertTrue(game.show_map)
+        game.render(surf)  # used to raise IndexError here
+        # A ragged custom map must also be safe, not crash.
+        ragged = FloorMap(["####", "#.", "##"], floor_index=0)
+        self.assertEqual(ragged.w, 4)
+        self.assertEqual(ragged.tile_at(3, 1), "#")
+        self.assertTrue(ragged.is_wall(3, 1))
+
+    def test_turn_transition_is_smooth(self):
+        # Turning must not cut instantly: the logical facing changes
+        # at once, but view_angle sweeps to it over ~0.22s.
+        import math
+        game = Game(rng=random.Random(1))
+        game.handle_key(pygame.K_RETURN)
+        self.assertEqual(game.player.direction, 1)
+        self.assertAlmostEqual(game.player.view_angle, 0.0)
+        game.handle_key(pygame.K_d)  # turn right, East -> South
+        self.assertEqual(game.player.direction, 2)
+        self.assertTrue(game.player.turning)
+        # Right after the keypress the view has barely moved.
+        self.assertAlmostEqual(game.player.view_angle, 0.0, places=2)
+        game.update(0.11)  # halfway through the sweep
+        self.assertGreater(game.player.view_angle, 0.3)
+        self.assertLess(game.player.view_angle, math.pi / 2)
+        surf = pygame.Surface((960, 540))
+        game.render(surf)  # rendering mid-turn must not crash
+        game.update(0.11)
+        self.assertFalse(game.player.turning)
+        self.assertAlmostEqual(game.player.view_angle, math.pi / 2, places=3)
+
+    def test_move_transition_is_smooth(self):
+        # Stepping forward: logical tile changes at once, the view
+        # slides from the old tile centre to the new one. Tested on
+        # the Player directly so a random encounter can't interrupt it.
+        from src.player import Player
+        floor = FloorMap.builtin(0)
+        player = Player()
+        player.set_start(floor)
+        start = player.pos
+        old_view = (player.view_x, player.view_y)
+        self.assertTrue(player.move_forward(floor))
+        self.assertNotEqual(player.pos, start)
+        self.assertTrue(player.moving)
+        self.assertAlmostEqual(player.view_x, old_view[0], places=2)
+        player.update(0.09)
+        self.assertGreater(player.view_x, old_view[0])
+        player.update(0.09)
+        self.assertFalse(player.moving)
+        self.assertAlmostEqual(player.view_x, player.x + 0.5, places=3)
+        self.assertAlmostEqual(player.view_y, player.y + 0.5, places=3)
+
+    def test_double_turn_sweeps_smoothly(self):
+        # Two quick turns sweep a smooth 180 degrees, no snap and
+        # no dropped input: East -> South -> West.
+        import math
+        game = Game(rng=random.Random(1))
+        game.handle_key(pygame.K_RETURN)
+        game.handle_key(pygame.K_d)
+        game.update(0.05)
+        game.handle_key(pygame.K_d)
+        self.assertEqual(game.player.direction, 3)
+        game.update(0.30)
+        self.assertFalse(game.player.turning)
+        self.assertAlmostEqual(abs(game.player.view_angle), math.pi, places=3)
+
+    def test_encounter_table(self):
+        enemies = roll_encounter(0, rng=random.Random(5))
+        self.assertTrue(1 <= len(enemies) <= 2)
+
+    def test_mothman_encounterable(self):
+        # Mothman is a real demon now, not just a demons.json example:
+        # correct stats, and it can actually roll on Floor 3.
+        mothman = Demon("Mothman")
+        self.assertEqual(mothman.level, 5)
+        self.assertEqual(mothman.skills, ["Zio"])
+        self.assertEqual(mothman.talk, "The night is my domain, human.")
+        seen = set()
+        for seed in range(50):
+            for enemy in roll_encounter(2, rng=random.Random(seed)):
+                seen.add(enemy.name)
+        self.assertIn("Mothman", seen)
+        # A custom demon added to the table via demons.json works too,
+        # because roll_encounter now receives the merged defs: find a
+        # seeded Floor 3 roll that yields Mothman and check its stats
+        # come from the merged definitions, not the Slime fallback.
+        custom = merged_demon_defs({"Mothman": {"level": 5, "hp": 48, "mp": 15}})
+        mothman_rolls = [e for seed in range(50)
+                         for e in roll_encounter(2, rng=random.Random(seed), data=custom)
+                         if e.name == "Mothman"]
+        self.assertTrue(mothman_rolls)
+        self.assertEqual(mothman_rolls[0].max_hp, 48)
+        self.assertEqual(mothman_rolls[0].max_mp, 15)
+
+    def test_enemy_sprite_aspect_preserved(self):
+        # A tall 64x192 sprite must stay tall, not be stretched to
+        # fill the whole 128x128 box (the old behaviour).
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "sprites", "demons"))
+            tall = Image.new("RGBA", (64, 192), (255, 0, 0, 255))
+            tall.save(os.path.join(tmp, "sprites", "demons", "tall_test.png"))
+            assets = AssetManager(base_dir=tmp).load_all()
+            self.assertIn("tall_test", assets.demon_sprite_sizes)
+            self.assertEqual(assets.demon_sprite_sizes["tall_test"], (64, 192))
+            surf = assets.demon_sprites["tall_test"]
+            self.assertEqual(surf.get_size(), (128, 128))
+            # Fitted: 64 wide centred -> x=32..96 red, edges transparent.
+            self.assertEqual(surf.get_at((64, 64))[3], 255)
+            self.assertEqual(surf.get_at((10, 64))[3], 0)
+            self.assertEqual(surf.get_at((120, 64))[3], 0)
+
+    def test_demon_sprite_bottom_anchored(self):
+        # Art occupying only the TOP of its image must end up at the
+        # BOTTOM of the 128x128 canvas (cropped, then bottom-anchored),
+        # so a short sprite stands on the same ground line as a tall one.
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "sprites", "demons"))
+            top_heavy = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+            top_heavy.paste(Image.new("RGBA", (48, 20), (255, 0, 0, 255)), (8, 0))
+            top_heavy.save(os.path.join(tmp, "sprites", "demons", "top_test.png"))
+            tall = Image.new("RGBA", (64, 192), (255, 0, 0, 255))
+            tall.save(os.path.join(tmp, "sprites", "demons", "tall_test.png"))
+            assets = AssetManager(base_dir=tmp).load_all()
+            surf = assets.demon_sprites["top_test"]
+            self.assertEqual(surf.get_size(), (128, 128))
+            # Art at the bottom of the canvas, not the top.
+            self.assertEqual(surf.get_at((64, 120))[3], 255)
+            self.assertEqual(surf.get_at((64, 5))[3], 0)
+            # A fully opaque tall sprite still fills the canvas height.
+            tall_surf = assets.demon_sprites["tall_test"]
+            self.assertEqual(tall_surf.get_at((64, 5))[3], 255)
+            self.assertEqual(tall_surf.get_at((64, 120))[3], 255)
+            # Placeholders are bottom-anchored too: the ghost's visible
+            # bottom sits on the canvas bottom, not floating mid-canvas.
+            ghost = assets.demon_placeholder("Ghost", (200, 100, 200))
+            self.assertEqual(ghost.get_size(), (128, 128))
+            self.assertEqual(ghost.get_at((64, 127))[3], 255)
+            self.assertEqual(ghost.get_at((64, 5))[3], 0)
+
+    def test_battle_renders_over_dungeon(self):
+        # The battle happens inside the dungeon: the top of the battle
+        # screen must be the same raycast view as explore, not a flat
+        # battle-scene fill.
+        game = Game(rng=random.Random(1))
+        game.handle_key(pygame.K_RETURN)
+        explore = pygame.Surface((960, 540))
+        game.render(explore)
+        game.start_battle([Demon("Slime")])
+        battle = pygame.Surface((960, 540))
+        game.render(battle)
+        # A corner of the top area no enemy sprite or UI panel covers:
+        # explore and battle pixels there must match exactly.
+        for x in (10, 40, 80, 120):
+            for y in (10, 40, 80, 120, 160):
+                self.assertEqual(explore.get_at((x, y)), battle.get_at((x, y)),
+                                 f"dungeon pixel at ({x}, {y}) differs in battle")
+        # And the battle screen is not uniformly the old scene fill.
+        colours = {tuple(battle.get_at((x, y))[:3]) for x in range(0, 960, 37)
+                   for y in range(0, 220, 23)}
+        self.assertTrue(any(c != (12, 8, 24) for c in colours))
+        # Two enemies render fine too, with the dungeon still behind.
+        game.start_battle([Demon("Slime"), Demon("Pixie")])
+        two = pygame.Surface((960, 540))
+        game.render(two)
+        for x in (10, 40, 80, 120):
+            for y in (10, 40, 80, 120, 160):
+                self.assertEqual(explore.get_at((x, y)), two.get_at((x, y)))
+
+    def test_target_marker_stays_on_screen_for_tall_sprites(self):
+        # The gold target triangle used to sit 22–34px above the
+        # sprite's top, so a tall / scaled sprite pushed it off the
+        # top of the screen (a 1.5x Minotaur's top is at y=-42).
+        from src.game import target_marker_points
+        from src.ui import GOLD
+        normal = target_marker_points(480, 38)  # scale 1.0 sprite
+        self.assertEqual(normal[0][1], 18)  # tip, just above the top
+        self.assertEqual(min(y for _, y in normal), 6)
+        tall = target_marker_points(480, -42)  # 1.5x Minotaur
+        self.assertTrue(all(0 <= y < 540 for _, y in tall))
+        self.assertEqual(min(y for _, y in tall), 6)
+        # And it actually renders: a 2x Minotaur (top at y=-122)
+        # must still show gold pixels near the top of the screen.
+        game = Game(rng=random.Random(1))
+        game.handle_key(pygame.K_RETURN)
+        big = Demon("Minotaur", data={"Minotaur": {"sprite_scale": 2.0}})
+        game.start_battle([big])
+        surf = pygame.Surface((960, 540))
+        game.render(surf)
+        gold = [(x, y) for x in range(460, 501) for y in range(0, 30)
+                if tuple(surf.get_at((x, y))[:3]) == GOLD]
+        self.assertTrue(gold, "target triangle not visible for a tall enemy")
+
+    def test_log_panel_fits_short_logs(self):
+        # draw_log used to be a fixed 100px panel, leaving empty
+        # space when the log was short. Now it fits its content.
+        from src.ui import draw_log, PANEL
+        surf = pygame.Surface((960, 540))
+        surf.fill((0, 0, 0))
+        draw_log(surf, ["Only one line."], x=8, y=290, w=944)
+        # 1 line -> 16 + 22 = 38px tall: below that is plain background.
+        self.assertEqual(tuple(surf.get_at((500, 290 + 80))[:3]), (0, 0, 0))
+        self.assertEqual(tuple(surf.get_at((500, 290 + 20))[:3]), PANEL)
+        # 4 lines -> 16 + 4*22 = 104px: the panel reaches near its old size.
+        surf.fill((0, 0, 0))
+        draw_log(surf, ["a", "b", "c", "d"], x=8, y=290, w=944)
+        self.assertEqual(tuple(surf.get_at((500, 290 + 80))[:3]), PANEL)
+
+    def test_enemy_sprite_lookup_and_scale(self):
+        from src.assets import slugify
+        self.assertEqual(slugify("Jack Frost"), "jack_frost")
+        self.assertEqual(slugify("Jack-Frost"), "jack_frost")
+        # Per-demon scale from demons.json, clamped to 0.25–3.0.
+        big = Demon("Minotaur", data={"Minotaur": {"sprite_scale": 1.5, "sprite_offset_y": -10}})
+        self.assertEqual(big.sprite_scale, 1.5)
+        self.assertEqual(big.sprite_offset_y, -10)
+        huge = Demon("Minotaur", data={"Minotaur": {"sprite_scale": 99}})
+        self.assertEqual(huge.sprite_scale, 3.0)
+        # Case-insensitive lookup: "JACK_FROST.PNG" in the sprite field
+        # still finds jack_frost.png on disk.
+        assets = AssetManager().load_all()
+        frost = Demon("Jack Frost", data=merged_demon_defs(assets.demon_defs))
+        frost.sprite = "JACK_FROST.PNG"
+        info = assets.demon_sprite_info(frost)
+        self.assertTrue(info["has_custom_sprite"])
+        self.assertEqual(info["scale"], frost.sprite_scale)
+
+    def test_import_enemy_sprite_tool_new_demon(self):
+        # Drive tools/import_enemy_sprite.py against temp dirs (not the
+        # real project): import a sprite, register a new demon, and
+        # add it to a temp copy of the encounter table.
+        from PIL import Image
+        spec = importlib.util.spec_from_file_location(
+            "import_enemy_sprite", os.path.join(ROOT, "tools", "import_enemy_sprite.py"))
+        tool = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(tool)
+        with tempfile.TemporaryDirectory() as tmp:
+            sprites = os.path.join(tmp, "sprites", "demons")
+            os.makedirs(sprites)
+            src = os.path.join(tmp, "my_goblin.png")
+            Image.new("RGBA", (128, 128), (0, 200, 0, 255)).save(src)
+            tool.SPRITES_DIR = sprites
+            tool.DEMONS_JSON = os.path.join(tmp, "demons.json")
+            battle_py = os.path.join(tmp, "battle.py")
+            shutil.copy(os.path.join(ROOT, "src", "battle.py"), battle_py)
+            tool.BATTLE_PY = battle_py
+            rc = tool.main([src, "--new", "--demon", "Goblin", "--floor", "3",
+                            "--level", "4", "--hp", "40", "--scale", "1.2"])
+            self.assertEqual(rc, 0)
+            self.assertTrue(os.path.exists(os.path.join(sprites, "goblin.png")))
+            with open(tool.DEMONS_JSON, encoding="utf-8") as f:
+                defs = json.load(f)
+            self.assertEqual(defs["Goblin"]["sprite"], "goblin.png")
+            self.assertEqual(defs["Goblin"]["sprite_scale"], 1.2)
+            self.assertEqual(defs["Goblin"]["hp"], 40)
+            with open(battle_py, encoding="utf-8") as f:
+                self.assertIn('"Goblin"', f.read())
+
+    def test_import_assets_knows_mothman(self):
+        # Regression: the old hardcoded demon list missed Mothman, so
+        # mothman.png was guessed as a wall texture.
+        spec = importlib.util.spec_from_file_location(
+            "import_assets", os.path.join(ROOT, "tools", "import_assets.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        self.assertIn("mothman", mod.demon_names())
+        self.assertEqual(mod.guess_kind("/tmp/mothman.png", None), "demon")
+        self.assertEqual(mod.guess_kind("/tmp/pixie.png", None), "demon")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

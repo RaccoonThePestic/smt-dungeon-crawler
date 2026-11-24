@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SMT-style Dungeon Crawler — a fan-made first-person dungeon crawler</title>
+  <meta name="description" content="A short, full-scale Shin Megami Tensei-style first-person dungeon crawler in Python (pygame). Recruit demons, fuse them, beat the Minotaur. Import your own art, music and maps.">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="hero">
+    <p class="kicker">A fan-made tribute &middot; Not affiliated with Atlus</p>
+    <h1>SHIN MEGAMI TENSEI<br><span>&mdash; style dungeon crawler &mdash;</span></h1>
+    <p class="tagline">A short, full-scale first-person dungeon crawler in Python.
+      Raycast corridors, turn-based battles, demon negotiation and fusion,
+      three floors, and a Minotaur waiting at the bottom.</p>
+    <div class="cta">
+      <a class="btn primary" href="downloads/smt-dungeon-crawler.py" download>Download the game (single file)</a>
+      <a class="btn" id="repo-link" href="#">View the code on GitHub</a>
+      <a class="btn" id="zip-link" href="#">Download the full project (.zip)</a>
+    </div>
+    <p class="note">GitHub Pages can&rsquo;t run Python, so the game runs on your computer,
+      not in the browser. Download it below &mdash; it takes about a minute to start playing.</p>
+  </header>
+
+  <main>
+    <section class="shots">
+      <h2>Take a look</h2>
+      <figure>
+        <img src="assets/battle-in-dungeon.png" alt="Battle inside the dungeon: two demons stand in the corridor while the Hero picks a command">
+        <figcaption>Battles happen right in the dungeon &mdash; no separate battle screen.</figcaption>
+      </figure>
+      <figure>
+        <img src="assets/explore-party-grid.png" alt="Exploring the dungeon in first person, with the party grid below">
+        <figcaption>First-person exploring, with your party in the SMT-style grid below.</figcaption>
+      </figure>
+      <figure>
+        <img src="assets/attack-animation.png" alt="An attack animation: a slash across a Slime and a floating damage number">
+        <figcaption>Attack animations: slashes, shakes, elemental bursts and damage numbers.</figcaption>
+      </figure>
+      <figure>
+        <img src="assets/skill-animation.png" alt="Pixie casting Zio, a yellow electric burst over a Slime">
+        <figcaption>Skills hit with elemental bursts &mdash; and weaknesses hit twice as hard.</figcaption>
+      </figure>
+    </section>
+
+    <section>
+      <h2>What&rsquo;s in the dungeon</h2>
+      <ul class="features">
+        <li><strong>First-person, grid-based exploring</strong> &mdash; raycast corridors, smooth 90&deg; turns and steps, automap (M).</li>
+        <li><strong>Turn-based battles</strong> &mdash; you control the Hero <em>and</em> every recruited demon, in order, then the enemies attack once per round.</li>
+        <li><strong>Demon negotiation</strong> &mdash; talk to demons, be friendly, offer Macca, or threaten them. Win them over and they join your party (up to 4).</li>
+        <li><strong>Fusion</strong> &mdash; combine two demons into a stronger one (Pixie + Jack Frost = Pyro Jack).</li>
+        <li><strong>Skills with weaknesses</strong> &mdash; Agi, Bufu, Zio, Hama, Mudo, Dia and Media. Weaknesses deal double damage; resistances halve it.</li>
+        <li><strong>Three floors, chests, save/load, and a boss</strong> &mdash; a full run takes about 15&ndash;20 minutes.</li>
+        <li><strong>Your assets, your game</strong> &mdash; drop in your own wall textures, demon sprites, music, SFX, demon stats and maps. Your files always win over the built-in placeholders.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>How to play</h2>
+      <h3>Option 1 &mdash; the single file (easiest)</h3>
+      <ol class="steps">
+        <li>Download <a href="downloads/smt-dungeon-crawler.py" download>smt-dungeon-crawler.py</a>.</li>
+        <li>Install pygame: <code>pip install pygame</code></li>
+        <li>Run it: <code>python smt-dungeon-crawler.py</code></li>
+      </ol>
+      <p>That one file is the whole game. Put your own assets in an <code>assets/</code> folder
+        next to it and it will load them instead of the built-ins.</p>
+
+      <h3>Option 2 &mdash; the full project</h3>
+      <ol class="steps">
+        <li>Clone the repo (or download the <a id="zip-link-2" href="#">.zip</a>).</li>
+        <li><code>pip install -r requirements.txt</code></li>
+        <li><code>python main.py</code></li>
+      </ol>
+      <p>The full project has the source split into modules, the asset-import tools
+        (<code>tools/import_enemy_sprite.py</code>, <code>tools/import_assets.py</code>),
+        and the test suite (<code>python -m tests.smoke_test</code>).</p>
+    </section>
+
+    <section>
+      <h2>Controls</h2>
+      <table>
+        <tr><th>Where</th><th>Keys</th></tr>
+        <tr><td>Exploring</td><td>W/S move, A/D turn 90&deg;, Q/E strafe, M automap, F fusion, F5 save, F9 load, Esc quit</td></tr>
+        <tr><td>Battle &mdash; Hero</td><td>Left/Right pick a command, Up/Down change target, Enter confirm &middot; FIGHT / SKILL / TALK / ITEM / FLEE</td></tr>
+        <tr><td>Battle &mdash; a demon</td><td>FIGHT / SKILL / DEFEND &mdash; skills spend that demon&rsquo;s own MP</td></tr>
+        <tr><td>Healing (Dia)</td><td>Picking Dia opens a &ldquo;Heal whom?&rdquo; list &mdash; Hero and each demon, with their HP. Esc goes back.</td></tr>
+        <tr><td>Title / win / game over</td><td>Enter to start, R to restart</td></tr>
+      </table>
+    </section>
+
+    <section>
+      <h2>Make it yours</h2>
+      <p>Everything is data-driven. To add your own demon art:</p>
+      <pre><code>python tools/import_enemy_sprite.py my_pixie.png --demon Pixie</code></pre>
+      <p>Or create a whole new demon in one step:</p>
+      <pre><code>python tools/import_enemy_sprite.py goblin.png --new --floor 3 --level 4 --hp 40</code></pre>
+      <p>Wall and floor textures go in <code>assets/textures/</code>, music in
+        <code>assets/audio/music/</code>, sound effects in <code>assets/audio/sfx/</code>,
+        demon stats in <code>assets/data/demons.json</code>, and maps in
+        <code>assets/maps/</code>. The full guide is in the repo&rsquo;s README.</p>
+    </section>
+  </main>
+
+  <footer>
+    <p>A fan-made tribute to the Shin Megami Tensei series. Not affiliated with, endorsed by,
+      or connected to Atlus or Sega. All art and audio here are original placeholders.</p>
+    <p>Built with Python and pygame. MIT licensed &mdash; see the repo for details.</p>
+  </footer>
+
+  <script>
+    // Point the "view the code" and ".zip" buttons at this repo.
+    // On GitHub Pages the repo is https://github.com/<user>/<repo>,
+    // derived from https://<user>.github.io/<repo>/ — no editing needed.
+    // If you preview this page anywhere else, edit FALLBACK_REPO below.
+    var FALLBACK_REPO = "https://github.com/YOUR-USERNAME/smt-dungeon-crawler";
+    var repo = FALLBACK_REPO;
+    var host = window.location.hostname || "";
+    var path = window.location.pathname || "";
+    if (host.slice(-10) === "github.io") {
+      var user = host.slice(0, -10);
+      var repoName = path.split("/").filter(Boolean)[0] || "smt-dungeon-crawler";
+      repo = "https://github.com/" + user + "/" + repoName;
+    }
+    document.getElementById("repo-link").href = repo;
+    document.getElementById("zip-link").href = repo + "/archive/refs/heads/main.zip";
+    document.getElementById("zip-link-2").href = repo + "/archive/refs/heads/main.zip";
+  </script>
+</body>
+</html>

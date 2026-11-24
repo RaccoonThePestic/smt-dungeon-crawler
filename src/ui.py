@@ -1,0 +1,190 @@
+"""UI helpers: text, panels, menus, automap, status panel."""
+from __future__ import annotations
+import pygame
+
+WHITE = (235, 235, 245)
+CYAN = (120, 220, 255)
+GOLD = (255, 210, 90)
+RED = (255, 90, 90)
+GREEN = (120, 230, 140)
+DIM = (150, 150, 170)
+PANEL = (16, 14, 32)
+PANEL_BORDER = (90, 80, 140)
+
+
+def draw_text(surface, text, x, y, color=WHITE, size=20, font=None):
+    font = font or pygame.font.Font(None, size)
+    surface.blit(font.render(str(text), True, color), (x, y))
+
+
+def draw_panel(surface, rect, color=PANEL, border=PANEL_BORDER):
+    pygame.draw.rect(surface, color, rect)
+    pygame.draw.rect(surface, border, rect, 2)
+
+
+def draw_menu(surface, items, selected, x, y, size=22):
+    for i, item in enumerate(items):
+        color = GOLD if i == selected else WHITE
+        prefix = "> " if i == selected else "  "
+        draw_text(surface, prefix + item, x, y + i * (size + 6), color, size)
+
+
+PARTY_SLOTS = 6  # Hero + up to 4 demons + 1 spare, a 3x2 grid
+
+HP_BAR_BG = (70, 12, 16)
+HP_BAR_FILL = (255, 80, 40)
+MP_BAR_BG = (12, 18, 70)
+MP_BAR_FILL = (70, 130, 255)
+SLOT_FILL = (20, 18, 38)
+SLOT_EDGE = (110, 100, 165)
+SLOT_EDGE_HI = (170, 158, 215)
+EMPTY_GREY = (120, 120, 140)
+
+
+def _clamp_ratio(value, maximum):
+    if not maximum:
+        return 0.0
+    return max(0.0, min(1.0, value / maximum))
+
+
+def _member_dict(name, hp, max_hp, mp, max_mp, color):
+    return {"name": name, "hp": hp, "max_hp": max_hp,
+            "mp": mp, "max_mp": max_mp, "color": tuple(color)}
+
+
+def party_slots(party):
+    """6 party slots: the Hero first, then recruited demons in order,
+    then None for each unoccupied slot. Pure helper (no drawing)."""
+    slots = [_member_dict(getattr(party, "hero_name", "Hero"),
+                          party.hp, party.max_hp, party.mp, party.max_mp, GOLD)]
+    for demon in party.demons:
+        slots.append(_member_dict(demon.name, demon.hp, demon.max_hp,
+                                  demon.mp, demon.max_mp, demon.color))
+    while len(slots) < PARTY_SLOTS:
+        slots.append(None)
+    return slots[:PARTY_SLOTS]
+
+
+def _draw_bar(surface, x, y, w, h, ratio, bg, fill, label, value, size=14):
+    pygame.draw.rect(surface, bg, (x, y, w, h))
+    pygame.draw.rect(surface, fill, (x, y, max(0, int(w * ratio)), h))
+    draw_text(surface, label, x + 3, y, WHITE, size)
+    font = pygame.font.Font(None, size)
+    text = font.render(str(value), True, WHITE)
+    surface.blit(text, (x + w - text.get_width() - 3, y))
+
+
+def party_grid_slot_rect(index, x, y, w, slot_h=62):
+    """Screen rect of one party-grid square (same geometry as
+    draw_party_grid): 3 columns, 6px gaps, slot index 0..5."""
+    gap = 6
+    slot_w = (w - 2 * gap) // 3
+    return pygame.Rect(x + (index % 3) * (slot_w + gap),
+                       y + (index // 3) * (slot_h + gap),
+                       slot_w, slot_h)
+
+
+def draw_party_grid(surface, party, x, y, w, slot_h=62, highlight_name=None):
+    """3x2 grid of party squares: name + HP/MP bars per member,
+    EMPTY for unoccupied slots. The current actor's square (by name)
+    gets a gold border."""
+    slots = party_slots(party)
+    gap = 6
+    slot_w = (w - 2 * gap) // 3
+    font = pygame.font.Font(None, 18)
+    for i, member in enumerate(slots):
+        rect = party_grid_slot_rect(i, x, y, w, slot_h)
+        sx, sy = rect.x, rect.y
+        pygame.draw.rect(surface, SLOT_FILL, rect)
+        # Bevel: light top/left edge, darker border elsewhere.
+        pygame.draw.line(surface, SLOT_EDGE_HI, (sx, sy), (sx + slot_w - 1, sy))
+        pygame.draw.line(surface, SLOT_EDGE_HI, (sx, sy), (sx, sy + slot_h - 1))
+        pygame.draw.rect(surface, SLOT_EDGE, rect, 1)
+        if member is None:
+            text = font.render("EMPTY", True, EMPTY_GREY)
+            surface.blit(text, (sx + (slot_w - text.get_width()) // 2,
+                                sy + (slot_h - text.get_height()) // 2))
+            continue
+        if member["name"] == highlight_name:
+            pygame.draw.rect(surface, GOLD, rect, 3)
+        color = member["color"]
+        pygame.draw.rect(surface, color, (sx + 8, sy + 8, 10, 10))
+        max_chars = max(1, (slot_w - 26) // 9)
+        name = member["name"][:max_chars]
+        draw_text(surface, name, sx + 22, sy + 5, WHITE, 18)
+        bar_x, bar_w = sx + 8, slot_w - 16
+        _draw_bar(surface, bar_x, sy + 26, bar_w, 11,
+                  _clamp_ratio(member["hp"], member["max_hp"]),
+                  HP_BAR_BG, HP_BAR_FILL, "HP",
+                  f"{member['hp']}/{member['max_hp']}")
+        _draw_bar(surface, bar_x, sy + 41, bar_w, 11,
+                  _clamp_ratio(member["mp"], member["max_mp"]),
+                  MP_BAR_BG, MP_BAR_FILL, "MP",
+                  f"{member['mp']}/{member['max_mp']}")
+
+
+def draw_command_row(surface, items, selected, x, y, w, h=30, size=20):
+    """Horizontal row of boxed command buttons (FIGHT / SKILL / ...).
+    The selected button gets a gold border and gold text."""
+    gap = 6
+    n = max(1, len(items))
+    bw = (w - gap * (n - 1)) // n
+    font = pygame.font.Font(None, size)
+    for i, item in enumerate(items):
+        bx = x + i * (bw + gap)
+        rect = pygame.Rect(bx, y, bw, h)
+        pygame.draw.rect(surface, (24, 20, 44), rect)
+        is_sel = i == selected
+        pygame.draw.rect(surface, GOLD if is_sel else PANEL_BORDER, rect, 3 if is_sel else 2)
+        text = font.render(str(item), True, GOLD if is_sel else WHITE)
+        surface.blit(text, (bx + (bw - text.get_width()) // 2,
+                            y + (h - text.get_height()) // 2))
+
+
+def draw_status(surface, party, player, floor_index, x=8, y=8, w=300):
+    """Party grid plus a compact one-line info strip below it.
+    Total height is 2 * 62 + 6 (grid) + 4 + ~20 (info) = ~154."""
+    draw_party_grid(surface, party, x, y, w, slot_h=62)
+    items = ", ".join(f"{k} x{v}" for k, v in party.items.items() if v > 0) or "No items"
+    info = (f"Lv.{party.level}  EXP {party.exp}  Macca {party.macca}  "
+            f"Floor {floor_index + 1}  {player.facing_name} ({player.x},{player.y})  "
+            f"Steps {player.steps}  {items}")
+    font = pygame.font.Font(None, 16)
+    if font.size(info)[0] > w:
+        info = (f"Lv.{party.level}  EXP {party.exp}  Macca {party.macca}  "
+                f"Floor {floor_index + 1}  {player.facing_name} ({player.x},{player.y})  "
+                f"Steps {player.steps}")
+    draw_text(surface, info, x, y + 2 * 62 + 6 + 4, CYAN, 16)
+
+
+def draw_automap(surface, floor_map, player, x=560, y=8, cell=14):
+    w, h = floor_map.w * cell + 16, floor_map.h * cell + 16
+    draw_panel(surface, pygame.Rect(x, y, w, h + 22))
+    draw_text(surface, "AUTOMAP  (M to close)", x + 8, y + 4, CYAN, 16)
+    for ty in range(floor_map.h):
+        for tx in range(floor_map.w):
+            tile = floor_map.tile_at(tx, ty)
+            if tile == "#":
+                color = (70, 60, 110)
+            elif tile == "D":
+                color = GOLD
+            elif tile == "B":
+                color = RED
+            elif tile == "C":
+                color = (90, 200, 120)
+            else:
+                color = (40, 36, 60)
+            pygame.draw.rect(surface, color, (x + 8 + tx * cell, y + 26 + ty * cell, cell - 1, cell - 1))
+    # Player arrow
+    cx, cy = x + 8 + player.x * cell + cell // 2, y + 26 + player.y * cell + cell // 2
+    pygame.draw.circle(surface, GOLD, (cx, cy), 5)
+
+
+def draw_log(surface, lines, x=8, y=430, w=780, line_h=22):
+    # The panel fits its content: a short log gets a short panel
+    # instead of a fixed 100px box with empty space underneath.
+    shown = lines[-4:]
+    height = 16 + max(1, len(shown)) * line_h
+    draw_panel(surface, pygame.Rect(x, y, w, height))
+    for i, line in enumerate(shown):
+        draw_text(surface, line, x + 10, y + 8 + i * line_h, WHITE, 19)
