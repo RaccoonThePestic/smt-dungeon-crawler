@@ -2034,20 +2034,42 @@ ELEMENT_COLORS = {
 }
 PARTY_GRID_X, PARTY_GRID_Y, PARTY_GRID_W, PARTY_GRID_H = 8, 422, 944, 55
 MARKER_MIN_TOP = 6  # the target triangle never starts above this y
+MARKER_SIDE_Y = 48  # centre height of the side marker (see below)
 
 
-def target_marker_points(cx, sprite_top_y):
-    """Gold triangle above the target enemy, pointing down at it.
+def target_marker_points(cx, sprite_top_y, sprite_w=None):
+    """Gold triangle marking the target enemy.
 
-    Normally it sits 22–34px above the sprite's top. A tall / scaled
-    sprite can reach (or pass) the top of the screen, which used to
-    push the triangle off-screen entirely — e.g. a 1.5x Minotaur's
-    top is at y=-42. Clamp it so its top edge stays on screen; for
-    a very tall sprite it overlaps the sprite's top instead of
-    vanishing, which is still clearly pointing at that enemy."""
-    shift = max(0, MARKER_MIN_TOP - (sprite_top_y - 34))
-    top = sprite_top_y - 34 + shift
-    return [(cx, top + 12), (cx - 9, top), (cx + 9, top)]
+    Normally it sits 22–34px above the sprite's top, pointing down
+    at it. A tall / scaled sprite can reach (or pass) the top of the
+    screen, which used to push the triangle off-screen entirely —
+    e.g. a 1.5x Minotaur's top is at y=-42. Clamping it on-screen
+    kept it visible but made it overlap the sprite's head.
+
+    So when there is no room above the sprite — its top is above
+    y=18, where even the clamped triangle's tip (at y=18) would dip
+    into the sprite — the marker moves to the side instead: a
+    triangle pointing sideways at the sprite's edge, centred at
+    y=48, clear of the sprite entirely. The sprite keeps its full
+    size — nothing is shrunk — and normal sprites keep the usual
+    triangle above them. Without a width (old callers) it falls
+    back to the clamped above-marker."""
+    if sprite_top_y >= 18 or sprite_w is None:
+        shift = max(0, MARKER_MIN_TOP - (sprite_top_y - 34))
+        top = sprite_top_y - 34 + shift
+        return [(cx, top + 12), (cx - 9, top), (cx + 9, top)]
+    right = cx + sprite_w // 2
+    left = cx - sprite_w // 2
+    if right + 18 <= 954:
+        # Pointing left at the sprite's right edge.
+        return [(right + 2, MARKER_SIDE_Y),
+                (right + 16, MARKER_SIDE_Y - 9),
+                (right + 16, MARKER_SIDE_Y + 9)]
+    # No room on the right (near the screen edge): point right at
+    # the sprite's left edge instead.
+    return [(left - 2, MARKER_SIDE_Y),
+            (left - 16, MARKER_SIDE_Y - 9),
+            (left - 16, MARKER_SIDE_Y + 9)]
 ENCOUNTER_CHANCE = 1 / 7
 
 
@@ -2648,14 +2670,14 @@ class Game:
                 x = draw_cx - w // 2
                 y = y_bottom - h + dy
                 surface.blit(scaled, (x, y))
-                # Gold marker above the selected target (clamped
-                # on-screen for tall sprites — see target_marker_points).
-                # Drawn after the sprite, so a clamped marker that
-                # overlaps a very tall sprite stays visible on top
-                # of it instead of being painted over.
+                # Gold marker for the selected target — above it
+                # normally, or at its side when the sprite is too
+                # tall for a marker above it (see
+                # target_marker_points). Drawn after the sprite, so
+                # it stays visible on top of it.
                 if enemy is target:
                     pygame.draw.polygon(surface, GOLD,
-                                        target_marker_points(draw_cx, y))
+                                        target_marker_points(draw_cx, y, w))
                 if flash_alpha > 0:
                     flash = pygame.Surface((w, h), pygame.SRCALPHA)
                     flash.fill((255, 255, 255, flash_alpha))

@@ -705,20 +705,38 @@ class SmokeTest(unittest.TestCase):
         normal = target_marker_points(480, 38)  # scale 1.0 sprite
         self.assertEqual(normal[0][1], 18)  # tip, just above the top
         self.assertEqual(min(y for _, y in normal), 6)
-        tall = target_marker_points(480, -42)  # 1.5x Minotaur
-        self.assertTrue(all(0 <= y < 540 for _, y in tall))
-        self.assertEqual(min(y for _, y in tall), 6)
-        # And it actually renders: a 2x Minotaur (top at y=-122)
-        # must still show gold pixels near the top of the screen.
+        # Same sprite with its width passed still gets the
+        # above-marker — only a sprite whose top is above y=18
+        # (where the clamped tip would dip into it) goes sideways.
+        self.assertEqual(target_marker_points(480, 38, 160), normal)
+        # A tall sprite gets a side marker instead of one clamped
+        # over its head: a 1.5x Minotaur is 240px wide, centred at
+        # 480, so its right edge is 600 and the triangle points
+        # left at it from x=602..616, centred at y=48 — clear of
+        # the sprite, and fully on screen.
+        tall = target_marker_points(480, -42, 240)  # 1.5x Minotaur
+        self.assertTrue(all(0 <= x < 960 and 0 <= y < 540 for x, y in tall))
+        self.assertEqual(min(x for x, _ in tall), 602)  # tip, at the edge
+        self.assertEqual(max(x for x, _ in tall), 616)
+        self.assertEqual(sum(y for _, y in tall) // 3, 48)
+        # Without a width it falls back to the old clamped marker.
+        legacy = target_marker_points(480, -42)
+        self.assertEqual(min(y for _, y in legacy), 6)
+        # And it actually renders: a 2x Minotaur (top at y=-122,
+        # 320px wide, right edge 640) must show gold pixels at its
+        # side, and none overlapping the top of its head.
         game = Game(rng=random.Random(1))
         game.handle_key(pygame.K_RETURN)
         big = Demon("Minotaur", data={"Minotaur": {"sprite_scale": 2.0}})
         game.start_battle([big])
         surf = pygame.Surface((960, 540))
         game.render(surf)
-        gold = [(x, y) for x in range(460, 501) for y in range(0, 30)
+        gold = [(x, y) for x in range(640, 661) for y in range(35, 61)
                 if tuple(surf.get_at((x, y))[:3]) == GOLD]
-        self.assertTrue(gold, "target triangle not visible for a tall enemy")
+        self.assertTrue(gold, "target triangle not visible at tall enemy's side")
+        head = [(x, y) for x in range(460, 501) for y in range(0, 30)
+                if tuple(surf.get_at((x, y))[:3]) == GOLD]
+        self.assertFalse(head, "target triangle still overlapping tall enemy's head")
 
     def test_log_panel_fits_short_logs(self):
         # draw_log used to be a fixed 100px panel, leaving empty
