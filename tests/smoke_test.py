@@ -516,6 +516,33 @@ class SmokeTest(unittest.TestCase):
             self.assertTrue(m.is_wall(0, 0))
             self.assertFalse(m.is_wall(*m.start))
 
+    def test_all_floors_fully_reachable(self):
+        # Regression: Floor 3's south-east section (including the 'B'
+        # boss tile) was sealed behind walls, so the Minotaur could
+        # never be reached and the game could not be won. Every
+        # walkable tile must be reachable from the start tile.
+        for i in range(3):
+            m = FloorMap.builtin(i)
+            seen = {m.start}
+            stack = [m.start]
+            while stack:
+                x, y = stack.pop()
+                for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    nxt = (x + dx, y + dy)
+                    if nxt not in seen and m.is_walkable(*nxt):
+                        seen.add(nxt)
+                        stack.append(nxt)
+            walkable = {(x, y) for y in range(m.h) for x in range(m.w)
+                        if m.is_walkable(x, y)}
+            self.assertEqual(walkable - seen, set(), f"floor {i + 1}")
+            if m.stairs:
+                self.assertIn(m.stairs, seen, f"floor {i + 1} stairs")
+            if m.boss_pos:
+                self.assertIn(m.boss_pos, seen, f"floor {i + 1} boss")
+            for chest in m.chests:
+                self.assertIn((chest["x"], chest["y"]), seen,
+                              f"floor {i + 1} chest {chest}")
+
     def test_chest_coordinates_match_c_tiles(self):
         # Regression: 4 of 7 chest entries pointed one tile away from
         # their 'C' marker (one was inside a wall), so walking to the

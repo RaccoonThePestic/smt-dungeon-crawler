@@ -115,7 +115,7 @@ smt-dungeon-crawler/
     generate_placeholders.py  Regenerate the procedural placeholder art
     generate_starter_audio.py  Regenerate the starter music / SFX
   tests/
-    smoke_test.py          Headless test suite (16 tests)
+    smoke_test.py          Headless test suite (42 tests)
 ```
 
 ## Importing Your Own Assets
@@ -282,7 +282,8 @@ SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy python -m tests.smoke_test
 
 The suite covers startup/title, movement/turning, rendering a frame,
 a full battle, recruitment via Talk, fusion, the boss-to-win path,
-maps/chests (including chest coordinates matching their `C` tiles),
+maps/chests (including chest coordinates matching their `C` tiles
+and every floor being fully reachable from its start tile),
 asset loading, Mothman encounters on Floor 3, enemy
 sprite importing (aspect preservation, per-demon scale, and the
 import tool's new-demon registration), and a drift guard that fails

@@ -164,5 +164,5 @@ Verified 2026-11-23 against the multi-file project:
 - The synthesised music/SFX are starter sounds — drop in your own
   `dungeon.ogg` / SFX files to replace them.
 - Single save slot (`save.json`); keyboard-only, no mouse/gamepad.
-- The file is ~2,100 lines; it is organised in numbered sections with
+- The file is ~3,100 lines; it is organised in numbered sections with
   comments where the merged code is non-obvious.
