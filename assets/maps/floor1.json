@@ -19,11 +19,11 @@
   "chests": [
     {
       "x": 8,
-      "y": 1,
+      "y": 2,
       "item": "Medicine"
     },
     {
-      "x": 12,
+      "x": 11,
       "y": 8,
       "item": "Life Stone"
     },

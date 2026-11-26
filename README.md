@@ -282,9 +282,11 @@ SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy python -m tests.smoke_test
 
 The suite covers startup/title, movement/turning, rendering a frame,
 a full battle, recruitment via Talk, fusion, the boss-to-win path,
-maps/chests, asset loading, Mothman encounters on Floor 3, and enemy
+maps/chests (including chest coordinates matching their `C` tiles),
+asset loading, Mothman encounters on Floor 3, enemy
 sprite importing (aspect preservation, per-demon scale, and the
-import tool's new-demon registration).
+import tool's new-demon registration), and a drift guard that fails
+if the single-file build's embedded tables differ from `src/`.
 
 ## Known limitations
 

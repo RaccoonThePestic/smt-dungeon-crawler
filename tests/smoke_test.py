@@ -516,6 +516,50 @@ class SmokeTest(unittest.TestCase):
             self.assertTrue(m.is_wall(0, 0))
             self.assertFalse(m.is_wall(*m.start))
 
+    def test_chest_coordinates_match_c_tiles(self):
+        # Regression: 4 of 7 chest entries pointed one tile away from
+        # their 'C' marker (one was inside a wall), so walking to the
+        # chest shown on the automap did nothing.
+        def check(grid, chests, label):
+            c_tiles = {(x, y) for y, row in enumerate(grid)
+                       for x, ch in enumerate(row) if ch == "C"}
+            chest_tiles = {(c["x"], c["y"]) for c in chests}
+            self.assertEqual(chest_tiles, c_tiles, label)
+            for x, y in chest_tiles:
+                self.assertNotEqual(grid[y][x], "#", label)
+        for i in range(3):
+            m = FloorMap.builtin(i)
+            check(["".join(r) for r in m.grid], m.chests, f"builtin floor {i + 1}")
+            with open(os.path.join(ROOT, "assets", "maps", f"floor{i + 1}.json")) as f:
+                data = json.load(f)
+            check(data["grid"], data["chests"], f"assets floor {i + 1}")
+            for x, y in sorted({(c["x"], c["y"]) for c in m.chests}):
+                _idx, chest = m.chest_at(x, y)
+                self.assertIsNotNone(chest, f"floor {i + 1} C at {(x, y)}")
+
+    def test_single_file_tables_match_src(self):
+        # Drift guard: the single-file build embeds copies of the
+        # multi-file tables. If they differ, the two versions play
+        # differently and a stale copy looks like a bug.
+        from src.battle import ENCOUNTER_TABLE
+        from src.demon import BUILTIN_DEMONS, FUSION_TABLE, SKILLS
+        from src.map import BUILTIN_CHESTS, BUILTIN_MAPS
+        path = os.path.join(ROOT, "single-file", "smt-dungeon-crawler.py")
+        spec = importlib.util.spec_from_file_location("single_file_crawler", path)
+        sf = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sf)
+        self.assertEqual(sf.SKILLS, SKILLS)
+        self.assertEqual(sf.BUILTIN_DEMONS, BUILTIN_DEMONS)
+        self.assertEqual(sf.FUSION_TABLE, FUSION_TABLE)
+        self.assertEqual(sf.ENCOUNTER_TABLE, ENCOUNTER_TABLE)
+        self.assertEqual(sf.BUILTIN_MAPS, BUILTIN_MAPS)
+        self.assertEqual(sf.BUILTIN_CHESTS, BUILTIN_CHESTS)
+        with open(os.path.join(ROOT, "assets", "data", "demons.json")) as f:
+            self.assertEqual(sf.EMBEDDED_DEMON_JSON, json.load(f))
+        for i in range(3):
+            with open(os.path.join(ROOT, "assets", "maps", f"floor{i + 1}.json")) as f:
+                self.assertEqual(sf.EMBEDDED_MAPS[i], json.load(f), f"embedded floor {i + 1}")
+
     def test_automap_does_not_crash(self):
         # Regression: floors 1 and 3 used to be ragged (middle rows
         # 13 wide, not 14), so draw_automap -> tile_at(13, y) raised

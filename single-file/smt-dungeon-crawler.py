@@ -66,7 +66,7 @@ SAVE_PATH = os.path.join(BASE_DIR, "save.json")
 EMBEDDED_DEMON_JSON = {'Jack Frost': {'attack': 11, 'color': [190, 225, 255], 'defense': 6, 'exp': 26, 'hp': 42, 'level': 4, 'macca': 35, 'mp': 22, 'resist': ['ice'], 'skills': ['Bufu', 'Dia'], 'sprite': 'jack_frost.png', 'talk': 'Hee-ho! Jack Frost is here, ho!', 'weak': ['fire']}, 'Mothman': {'attack': 13, 'color': [120, 100, 180], 'defense': 6, 'exp': 35, 'hp': 48, 'level': 5, 'macca': 40, 'mp': 15, 'resist': ['elec'], 'skills': ['Zio'], 'sprite': 'mothman.png', 'talk': 'The night is my domain, human.', 'weak': ['light']}, 'Pixie': {'attack': 8, 'color': [255, 170, 220], 'defense': 4, 'exp': 14, 'hp': 28, 'level': 2, 'macca': 22, 'mp': 18, 'resist': ['elec'], 'skills': ['Dia', 'Zio'], 'sprite': 'pixie.png', 'talk': "Hee-hee! I'm Pixie, fairy of the forest!", 'weak': ['fire']}}
 
 # Embedded copies of assets/maps/floor1-3.json.
-EMBEDDED_MAPS = [{'name': 'Floor 1', 'grid': ['##############', '#S...#......#', '#....#..C...#', '#.##...##...#', '#.#....#....#', '#.#.##.#.##.#', '#...#..#....#', '##..#..###..#', '#...#......C#', '#.#####.##..#', '#.....#...#.#', '#.C...#...#.#', '#.....#..D..#', '##############'], 'chests': [{'x': 8, 'y': 1, 'item': 'Medicine'}, {'x': 12, 'y': 8, 'item': 'Life Stone'}, {'x': 2, 'y': 11, 'item': 'Macca x80'}]}, {'name': 'Floor 2', 'grid': ['##############', '#S..#....#...#', '#...#..#.#.C.#', '#.###..#.#...#', '#.....#...#..#', '#.##..#.###..#', '#.#...#.#....#', '#.#.###.#.##.#', '#...#...#....#', '###.#.###.##.#', '#C..#.....#..#', '#.###.##..#..#', '#....#...#D..#', '##############'], 'chests': [{'x': 12, 'y': 1, 'item': 'Medicine'}, {'x': 1, 'y': 10, 'item': 'Bead'}]}, {'name': 'Floor 3', 'grid': ['##############', '#S...#......#', '#.##.#..##..#', '#....#..#..C#', '##.###..#...#', '#....#..###.#', '#.##...#...##', '#.#.##.#.#..#', '#.#....#.#..#', '#.######.#.##', '#C....#..#..#', '#.##..#..#B.#', '#....#...#..#', '##############'], 'chests': [{'x': 11, 'y': 2, 'item': 'Bead'}, {'x': 1, 'y': 10, 'item': 'Life Stone'}]}]
+EMBEDDED_MAPS = [{'name': 'Floor 1', 'grid': ['##############', '#S...#......##', '#....#..C...##', '#.##...##...##', '#.#....#....##', '#.#.##.#.##.##', '#...#..#....##', '##..#..###..##', '#...#......C##', '#.#####.##..##', '#.....#...#.##', '#.C...#...#.##', '#.....#..D..##', '##############'], 'chests': [{'x': 8, 'y': 2, 'item': 'Medicine'}, {'x': 11, 'y': 8, 'item': 'Life Stone'}, {'x': 2, 'y': 11, 'item': 'Macca x80'}]}, {'name': 'Floor 2', 'grid': ['##############', '#S..#....#...#', '#...#..#.#.C.#', '#.###..#.#...#', '#.....#...#..#', '#.##..#.###..#', '#.#...#.#....#', '#.#.###.#.##.#', '#...#...#....#', '###.#.###.##.#', '#C..#.....#..#', '#.###.##..#..#', '#....#...#D..#', '##############'], 'chests': [{'x': 11, 'y': 2, 'item': 'Medicine'}, {'x': 1, 'y': 10, 'item': 'Bead'}]}, {'name': 'Floor 3', 'grid': ['##############', '#S...#......##', '#.##.#..##..##', '#....#..#..C##', '##.###..#...##', '#....#..###.##', '#.##...#...###', '#.#.##.#.#..##', '#.#....#.#..##', '#.######.#.###', '#C....#..#..##', '#.##..#..#B.##', '#....#...#..##', '##############'], 'chests': [{'x': 11, 'y': 3, 'item': 'Bead'}, {'x': 1, 'y': 10, 'item': 'Life Stone'}]}]
 
 # =====================================================================
 # SECTION 1 — synthesised starter audio (runtime, in memory)
@@ -712,9 +712,9 @@ BUILTIN_MAPS = [FLOOR1, FLOOR2, FLOOR3]
 
 # (x, y) chest contents per floor, matching the 'C' tiles above.
 BUILTIN_CHESTS = [
-    [{"x": 8, "y": 1, "item": "Medicine"}, {"x": 12, "y": 8, "item": "Life Stone"}, {"x": 2, "y": 11, "item": "Macca x80"}],
-    [{"x": 12, "y": 1, "item": "Medicine"}, {"x": 1, "y": 10, "item": "Bead"}],
-    [{"x": 11, "y": 2, "item": "Bead"}, {"x": 1, "y": 10, "item": "Life Stone"}],
+    [{"x": 8, "y": 2, "item": "Medicine"}, {"x": 11, "y": 8, "item": "Life Stone"}, {"x": 2, "y": 11, "item": "Macca x80"}],
+    [{"x": 11, "y": 2, "item": "Medicine"}, {"x": 1, "y": 10, "item": "Bead"}],
+    [{"x": 11, "y": 3, "item": "Bead"}, {"x": 1, "y": 10, "item": "Life Stone"}],
 ]
 
 

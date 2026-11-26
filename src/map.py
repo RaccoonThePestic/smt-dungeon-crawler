@@ -64,9 +64,9 @@ BUILTIN_MAPS = [FLOOR1, FLOOR2, FLOOR3]
 
 # (x, y) chest contents per floor, matching the 'C' tiles above.
 BUILTIN_CHESTS = [
-    [{"x": 8, "y": 1, "item": "Medicine"}, {"x": 12, "y": 8, "item": "Life Stone"}, {"x": 2, "y": 11, "item": "Macca x80"}],
-    [{"x": 12, "y": 1, "item": "Medicine"}, {"x": 1, "y": 10, "item": "Bead"}],
-    [{"x": 11, "y": 2, "item": "Bead"}, {"x": 1, "y": 10, "item": "Life Stone"}],
+    [{"x": 8, "y": 2, "item": "Medicine"}, {"x": 11, "y": 8, "item": "Life Stone"}, {"x": 2, "y": 11, "item": "Macca x80"}],
+    [{"x": 11, "y": 2, "item": "Medicine"}, {"x": 1, "y": 10, "item": "Bead"}],
+    [{"x": 11, "y": 3, "item": "Bead"}, {"x": 1, "y": 10, "item": "Life Stone"}],
 ]
 
 
