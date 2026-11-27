@@ -1981,10 +1981,15 @@ import os
 
 
 
-def save_game(party, floor_index, player, path=None):
+def save_game(party, floor_index, player, path=None, opened_chests=None):
     path = path or SAVE_PATH
     data = {"floor": floor_index, "player": {"x": player.x, "y": player.y, "direction": player.direction},
             "party": party.to_dict()}
+    # Which chests are already open, per floor index. Without this a
+    # loaded game respawns every chest, so save/load could farm items.
+    # Older saves have no such key; loaders treat that as "none open".
+    if opened_chests is not None:
+        data["opened_chests"] = {str(k): sorted(v) for k, v in opened_chests.items()}
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
     return path
@@ -2082,6 +2087,9 @@ class Game:
         self.raycaster = Raycaster(self.assets)
         self.party = Party()
         self.floor_index = 0
+        # Opened chest indices per floor, kept across floor changes and
+        # save/load so a chest can never be looted twice.
+        self._opened_by_floor = {}
         self.floor_map = self._load_floor(0)
         self.player = Player()
         self.player.set_start(self.floor_map)
@@ -2103,14 +2111,22 @@ class Game:
 
     # -- floors ----------------------------------------------------------
     def _load_floor(self, idx):
+        floor_map = None
         if idx in self.assets.map_defs:
             try:
-                return FloorMap.from_json(self.assets.map_defs[idx], floor_index=idx)
+                floor_map = FloorMap.from_json(self.assets.map_defs[idx], floor_index=idx)
             except Exception as exc:  # noqa: BLE001
                 log.warning("Bad custom map for floor %s: %s; using builtin.", idx + 1, exc)
-        return FloorMap.builtin(idx)
+        if floor_map is None:
+            floor_map = FloorMap.builtin(idx)
+        floor_map.opened_chests = set(self._opened_by_floor.get(idx, ()))
+        return floor_map
+
+    def _stash_opened(self):
+        self._opened_by_floor[self.floor_index] = set(self.floor_map.opened_chests)
 
     def descend(self):
+        self._stash_opened()
         self.floor_index += 1
         if self.floor_index > 2:
             self.floor_index = 2
@@ -2223,13 +2239,18 @@ class Game:
                 self.log_lines.append("Fusion needs at least 2 demons in your party.")
             return
         elif key == pygame.K_F5:
-            save_game(self.party, self.floor_index, self.player)
+            self._stash_opened()
+            save_game(self.party, self.floor_index, self.player,
+                      opened_chests=self._opened_by_floor)
             self.log_lines.append("Game saved.")
             return
         elif key == pygame.K_F9:
             data = load_game()
             if data:
                 self.floor_index = data["floor"]
+                # Older saves have no opened_chests key: treat as none open.
+                self._opened_by_floor = {
+                    int(k): set(v) for k, v in data.get("opened_chests", {}).items()}
                 self.floor_map = self._load_floor(self.floor_index)
                 self.player.x, self.player.y = data["player"]["x"], data["player"]["y"]
                 self.player.direction = data["player"]["direction"]

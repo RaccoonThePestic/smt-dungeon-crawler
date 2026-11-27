@@ -874,6 +874,41 @@ class SmokeTest(unittest.TestCase):
             with open(battle_py, encoding="utf-8") as f:
                 self.assertIn('"Goblin"', f.read())
 
+    def test_save_load_preserves_opened_chests(self):
+        # Regression: opened chests were not saved, so F9 loaded a fresh
+        # floor map with every chest closed again — open chest, save,
+        # load, open the same chest forever.
+        import src.save as save_mod
+        chest = FloorMap.builtin(0).chests[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            old_path = save_mod.SAVE_PATH
+            save_mod.SAVE_PATH = os.path.join(tmp, "save.json")
+            try:
+                game = Game(rng=random.Random(1))
+                game.state = "explore"
+                game.player.x, game.player.y = chest["x"], chest["y"]
+                before = game.party.items.get(chest["item"], 0)
+                game._after_step(True)
+                self.assertEqual(game.party.items.get(chest["item"], 0), before + 1)
+                # _after_step may have rolled a random encounter; F5/F9
+                # are explore-state keys, so return there first.
+                game.state = "explore"
+                game.battle = None
+                game.handle_key(pygame.K_F5)
+
+                game2 = Game(rng=random.Random(1))
+                game2.state = "explore"
+                game2.handle_key(pygame.K_F9)
+                idx, again = game2.floor_map.chest_at(chest["x"], chest["y"])
+                self.assertIsNone(again)
+                self.assertEqual(game2.party.items.get(chest["item"], 0), before + 1)
+                # Stepping on the tile again must not duplicate the item.
+                game2.player.x, game2.player.y = chest["x"], chest["y"]
+                game2._after_step(True)
+                self.assertEqual(game2.party.items.get(chest["item"], 0), before + 1)
+            finally:
+                save_mod.SAVE_PATH = old_path
+
     def test_import_assets_knows_mothman(self):
         # Regression: the old hardcoded demon list missed Mothman, so
         # mothman.png was guessed as a wall texture.
