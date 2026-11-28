@@ -925,6 +925,28 @@ class SmokeTest(unittest.TestCase):
         loaded_old = Party.from_dict(old)
         self.assertEqual((loaded_old.attack, loaded_old.defense), (20, 10))
 
+    def test_fusion_honours_custom_demon_defs(self):
+        # Regression: fuse() built the result from builtin defs only,
+        # so a fused demon ignored the player's demons.json (stats,
+        # skills, sprite_scale) — until save/load rebuilt it from the
+        # custom defs and its stats silently changed.
+        defs = merged_demon_defs({"High Pixie": {"attack": 99,
+                                                 "skills": ["Dia", "Hama"],
+                                                 "sprite_scale": 2.0}})
+        party = Party()
+        party.recruit(Demon("Pixie", data=defs))
+        party.recruit(Demon("Kodama", data=defs))
+        result = party.fuse("Pixie", "Kodama", data=defs)
+        self.assertIsNotNone(result)
+        self.assertEqual(result.name, "High Pixie")
+        self.assertEqual(result.attack, 99)
+        self.assertEqual(result.skills, ["Dia", "Hama"])
+        self.assertEqual(result.sprite_scale, 2.0)
+        # And a save/load round-trip must not change it again.
+        loaded = Party.from_dict(party.to_dict(), demon_data=defs)
+        self.assertEqual(loaded.demons[0].attack, 99)
+        self.assertEqual(loaded.demons[0].skills, ["Dia", "Hama"])
+
     def test_import_assets_knows_mothman(self):
         # Regression: the old hardcoded demon list missed Mothman, so
         # mothman.png was guessed as a wall texture.

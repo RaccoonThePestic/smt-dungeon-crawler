@@ -87,8 +87,15 @@ class Party:
         self.demons.append(demon)
         return True
 
-    def fuse(self, name_a, name_b):
-        """Combine two party demons into a stronger one, or None."""
+    def fuse(self, name_a, name_b, data=None):
+        """Combine two party demons into a stronger one, or None.
+
+        ``data`` is the merged demon definitions (custom demons.json
+        over builtins), same as encounters/boss/save-load use. Without
+        it the result silently fell back to builtin stats, so a fused
+        demon ignored the player's own demons.json until a save/load
+        rebuilt it with the custom stats.
+        """
         result_name = FUSION_TABLE.get(frozenset({name_a, name_b}))
         if not result_name:
             return None
@@ -98,7 +105,7 @@ class Party:
             return None
         self.demons = [d for d in self.demons if d not in (a, b)]
         level = max(a.level, b.level) + 1
-        result = Demon(result_name, level=level)
+        result = Demon(result_name, data=data, level=level)
         result.max_hp += (level - result.level) * 5
         result.hp = result.max_hp
         self.demons.append(result)

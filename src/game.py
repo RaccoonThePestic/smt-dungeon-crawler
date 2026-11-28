@@ -402,7 +402,7 @@ class Game:
             else:
                 self.fusion_selected.append(name)
             if len(self.fusion_selected) == 2:
-                result = self.party.fuse(*self.fusion_selected)
+                result = self.party.fuse(*self.fusion_selected, data=self.demon_defs)
                 if result:
                     self.log_lines.append(f"Fusion! {self.fusion_selected[0]} + {self.fusion_selected[1]} = {result.name}!")
                 else:
