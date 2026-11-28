@@ -894,7 +894,8 @@ class Party:
 
     def to_dict(self):
         return {"level": self.level, "exp": self.exp, "hp": self.hp, "max_hp": self.max_hp,
-                "mp": self.mp, "max_mp": self.max_mp, "macca": self.macca,
+                "mp": self.mp, "max_mp": self.max_mp, "attack": self.attack,
+                "defense": self.defense, "macca": self.macca,
                 "items": dict(self.items), "skills": list(self.skills),
                 "demons": [d.to_dict() for d in self.demons]}
 
@@ -904,6 +905,11 @@ class Party:
         p.level = d.get("level", 1); p.exp = d.get("exp", 0)
         p.hp = d.get("hp", p.max_hp); p.max_hp = d.get("max_hp", 60)
         p.mp = d.get("mp", p.max_mp); p.max_mp = d.get("max_mp", 25)
+        # Older saves have no attack/defense: rebuild them from the
+        # level (gain_exp adds +2 attack / +1 defense per level), so a
+        # levelled hero doesn't load back with level-1 stats.
+        p.attack = d.get("attack", 12 + 2 * (p.level - 1))
+        p.defense = d.get("defense", 6 + (p.level - 1))
         p.macca = d.get("macca", 0); p.items = dict(d.get("items", {}))
         p.skills = list(d.get("skills", ["Agi", "Dia"]))
         p.demons = [Demon.from_dict(x, data=demon_data) for x in d.get("demons", [])]

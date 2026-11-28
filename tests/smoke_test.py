@@ -909,6 +909,22 @@ class SmokeTest(unittest.TestCase):
             finally:
                 save_mod.SAVE_PATH = old_path
 
+    def test_save_load_preserves_hero_stats(self):
+        # Regression: attack/defense were not saved, so a levelled hero
+        # loaded back with level-1 attack/defense (12/6) while keeping
+        # the levelled max HP/MP and skills.
+        party = Party()
+        party.gain_exp(1000)  # level 5: attack 20, defense 10
+        self.assertEqual((party.level, party.attack, party.defense), (5, 20, 10))
+        loaded = Party.from_dict(party.to_dict())
+        self.assertEqual((loaded.level, loaded.attack, loaded.defense), (5, 20, 10))
+        self.assertEqual((loaded.max_hp, loaded.max_mp), (party.max_hp, party.max_mp))
+        # Older saves without attack/defense rebuild them from the level.
+        old = party.to_dict()
+        del old["attack"], old["defense"]
+        loaded_old = Party.from_dict(old)
+        self.assertEqual((loaded_old.attack, loaded_old.defense), (20, 10))
+
     def test_import_assets_knows_mothman(self):
         # Regression: the old hardcoded demon list missed Mothman, so
         # mothman.png was guessed as a wall texture.
