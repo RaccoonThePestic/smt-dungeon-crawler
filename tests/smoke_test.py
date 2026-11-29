@@ -509,6 +509,35 @@ class SmokeTest(unittest.TestCase):
         game._resolve_battle_end()
         self.assertEqual(game.state, "win")
 
+    def test_boss_cannot_be_recruited(self):
+        # Regression: talk() had no boss guard, so a single gift
+        # (20 Macca) recruited the Minotaur, the battle ended as
+        # 'recruited' instead of 'win', and the game could never be
+        # won from that path (the boss tile just respawned it).
+        # Bosses now refuse negotiation like they refuse fleeing:
+        # no Macca spent or gained, no mood change, no enemy turn,
+        # still the Hero's turn.
+        for choice in ("gift", "friendly", "threaten"):
+            party = Party()
+            party.macca = 500
+            battle = Battle(party, [Demon("Minotaur")],
+                            rng=random.Random(1), is_boss=True)
+            battle.talk(choice, 0)
+            self.assertEqual(battle.state, "menu", choice)
+            self.assertEqual(party.macca, 500, choice)
+            self.assertEqual(party.demons, [], choice)
+            self.assertEqual(battle.mood, 0, choice)
+            self.assertEqual(battle.current_actor_name(), "Hero", choice)
+            self.assertEqual(len(battle.living_enemies()), 1, choice)
+            self.assertIn("will not listen", battle.log[-1], choice)
+        # Normal demons are still recruitable.
+        party = Party()
+        party.macca = 500
+        battle = Battle(party, [Demon("Pixie")], rng=random.Random(3))
+        battle.talk("gift", 0)
+        self.assertEqual(battle.state, "recruited")
+        self.assertEqual(party.demons[0].name, "Pixie")
+
     def test_maps_and_chests(self):
         for i in range(3):
             m = FloorMap.builtin(i)

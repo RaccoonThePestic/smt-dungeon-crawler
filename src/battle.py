@@ -461,6 +461,14 @@ class Battle:
         if not enemies:
             return
         target = enemies[min(target_idx, len(enemies) - 1)]
+        if self.is_boss:
+            # Bosses refuse negotiation (like fleeing): without this a
+            # single gift recruited the Minotaur for 20 Macca, the
+            # battle ended as 'recruited' instead of 'win', and the
+            # game could never be won from that path.
+            self.log.append(f"{target.name} will not listen!")
+            self.state = "menu"
+            return
         if choice == "friendly":
             self.mood += 1
             self.log.append(f'You speak kindly. "{target.talk}"')
