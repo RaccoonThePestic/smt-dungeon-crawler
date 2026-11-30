@@ -1027,6 +1027,23 @@ class SmokeTest(unittest.TestCase):
         self.assertEqual(mod.guess_kind("/tmp/mothman.png", None), "demon")
         self.assertEqual(mod.guess_kind("/tmp/pixie.png", None), "demon")
 
+    def test_every_demon_has_a_skill(self):
+        # Regression: Kodama, Slime and Minotaur had skills == ["Attack"]
+        # only, and demon_skill_options() filters "Attack" out — so a
+        # recruited Kodama's SKILL menu was empty. Every demon must have
+        # at least one real (non-Attack) skill from the SKILLS table.
+        from src.demon import BUILTIN_DEMONS, SKILLS
+        assets = AssetManager().load_all()
+        merged = merged_demon_defs(assets.demon_defs)
+        for name, entry in BUILTIN_DEMONS.items():
+            real = [s for s in entry["skills"] if s != "Attack" and s in SKILLS]
+            self.assertTrue(real, f"builtin {name} has no real skill")
+        battle = Battle(Party(), [Demon("Slime")], rng=random.Random(1))
+        for name in merged:
+            demon = Demon(name, data=merged)
+            self.assertTrue(battle.demon_skill_options(demon),
+                            f"merged {name} SKILL menu is empty")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
