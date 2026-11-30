@@ -2282,9 +2282,19 @@ class Game:
         self._after_step(moved)
 
     def _battle_menu(self):
-        """Menu for whoever's turn it is: Hero or a recruited demon."""
+        """Menu for whoever's turn it is: Hero or a recruited demon.
+
+        In the boss battle the Hero's TALK and FLEE always refuse
+        (see Battle.talk / Battle.hero_flee), so they are hidden
+        rather than shown as dead options. The Battle-level
+        refusals stay as a guard for direct callers.
+        """
         actor = self.battle.current_actor() if self.battle else "Hero"
-        return BATTLE_MENU if actor == "Hero" else DEMON_MENU
+        if actor != "Hero":
+            return DEMON_MENU
+        if self.battle is not None and self.battle.is_boss:
+            return [c for c in BATTLE_MENU if c not in ("TALK", "FLEE")]
+        return BATTLE_MENU
 
     def _demon_skill_options(self, demon):
         """Labels for a demon's SKILL submenu, with MP costs."""

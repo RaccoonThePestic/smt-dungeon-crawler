@@ -538,6 +538,25 @@ class SmokeTest(unittest.TestCase):
         self.assertEqual(battle.state, "recruited")
         self.assertEqual(party.demons[0].name, "Pixie")
 
+    def test_boss_battle_menu_hides_talk_and_flee(self):
+        # The boss refuses TALK and FLEE at the Battle level (see
+        # test_boss_cannot_be_recruited), so the Hero's command row
+        # hides them in the boss battle instead of offering dead
+        # options. Normal battles keep the full row, and a demon's
+        # turn is unaffected either way.
+        game = Game(rng=random.Random(1))
+        game.handle_key(pygame.K_RETURN)
+        game.start_battle(enemies=[Demon("Pixie")])
+        self.assertEqual(game._battle_menu(),
+                         ["FIGHT", "SKILL", "TALK", "ITEM", "FLEE"])
+        game.start_boss_battle()
+        self.assertTrue(game.battle.is_boss)
+        self.assertEqual(game._battle_menu(), ["FIGHT", "SKILL", "ITEM"])
+        # The Battle-level guards still refuse if called directly.
+        game.battle.hero_flee()
+        self.assertEqual(game.battle.state, "menu")
+        self.assertIn("cannot flee", game.battle.log[-1])
+
     def test_maps_and_chests(self):
         for i in range(3):
             m = FloorMap.builtin(i)
