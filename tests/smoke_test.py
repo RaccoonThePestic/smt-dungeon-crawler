@@ -616,6 +616,46 @@ class SmokeTest(unittest.TestCase):
             with open(os.path.join(ROOT, "assets", "maps", f"floor{i + 1}.json")) as f:
                 self.assertEqual(sf.EMBEDDED_MAPS[i], json.load(f), f"embedded floor {i + 1}")
 
+    def test_modular_tables_match_src(self):
+        # Drift guard, third copy: the modular split (sibling folder
+        # smt-dungeon-crawler-modular/) embeds the same tables. It is
+        # checked in a subprocess because its modules use bare names
+        # (demons, battle, data, ...) that would pollute sys.modules
+        # here. Skipped when the modular folder is not present (e.g.
+        # a checkout of this repo alone).
+        import subprocess
+        modular = os.path.join(os.path.dirname(ROOT), "smt-dungeon-crawler-modular")
+        if not os.path.isdir(modular):
+            self.skipTest("modular folder not present")
+        script = (
+            "import json, os, sys\n"
+            "os.environ.setdefault('SDL_VIDEODRIVER', 'dummy')\n"
+            "os.environ.setdefault('SDL_AUDIODRIVER', 'dummy')\n"
+            f"sys.path.insert(0, {ROOT!r})\n"
+            "from src.battle import ENCOUNTER_TABLE\n"
+            "from src.demon import BUILTIN_DEMONS, FUSION_TABLE, SKILLS\n"
+            "from src.map import BUILTIN_CHESTS, BUILTIN_MAPS\n"
+            f"sys.path.insert(0, {modular!r})\n"
+            "import battle as mb, data as mdata, demons as md, maps as mm\n"
+            "assert md.SKILLS == SKILLS, 'SKILLS'\n"
+            "assert md.BUILTIN_DEMONS == BUILTIN_DEMONS, 'BUILTIN_DEMONS'\n"
+            "assert md.FUSION_TABLE == FUSION_TABLE, 'FUSION_TABLE'\n"
+            "assert mb.ENCOUNTER_TABLE == ENCOUNTER_TABLE, 'ENCOUNTER_TABLE'\n"
+            "assert mm.BUILTIN_MAPS == BUILTIN_MAPS, 'BUILTIN_MAPS'\n"
+            "assert mm.BUILTIN_CHESTS == BUILTIN_CHESTS, 'BUILTIN_CHESTS'\n"
+            f"root = {ROOT!r}\n"
+            "with open(os.path.join(root, 'assets', 'data', 'demons.json')) as f:\n"
+            "    assert mdata.EMBEDDED_DEMON_JSON == json.load(f), 'EMBEDDED_DEMON_JSON'\n"
+            "for i in range(3):\n"
+            "    with open(os.path.join(root, 'assets', 'maps', f'floor{i + 1}.json')) as f:\n"
+            "        assert mdata.EMBEDDED_MAPS[i] == json.load(f), f'floor {i + 1}'\n"
+            "print('modular parity OK')\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", script], capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("modular parity OK", result.stdout)
+
     def test_automap_does_not_crash(self):
         # Regression: floors 1 and 3 used to be ragged (middle rows
         # 13 wide, not 14), so draw_automap -> tile_at(13, y) raised
