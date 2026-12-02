@@ -30,7 +30,7 @@ Import an enemy sprite without the separate tool:
     python smt-dungeon-crawler.py --list-assets
 
 Controls (explore): W/S forward/back, A/D turn 90 deg, Q/E strafe,
-M automap, F fusion, F5 save, F9 load, Esc quit.
+M automap, F fusion, F5/5 save, F9/9 load, Esc quit.
 Controls (battle): Up/Down choose, Enter confirm, Esc back.
 R restarts after win / game over.
 """
@@ -2733,7 +2733,7 @@ def load_game(path=None):
 States are strings so tests can inspect `game.state` without pygame.
 Keyboard (explore): W/Up forward, S/Down back, A/Left turn left,
 D/Right turn right, Q/E strafe, M automap, F fusion, Tab ally status,
-F5 save, Esc quit.
+F5/5 save, F9/9 load, Esc quit.
 Keyboard (battle): Left/Right choose command, Up/Down choose target,
 Enter confirm, Esc back to menu. Submenus use Up/Down + Enter + Esc.
 ANALYZE opens an enemy scan panel (Up/Down switch enemy, Enter/Esc
@@ -2810,6 +2810,15 @@ def heal_cost(level):
     level 1, +20 per level after that (70 at level 2, 90 at 3…)."""
     return HEAL_BASE_COST + HEAL_COST_PER_LEVEL * (level - 1)
 INTRO_DURATION = 0.7  # seconds: enemies scale/fade in at battle start
+# Keys whose auto-repeat (browsers repeat held keys; desktop pygame
+# does not) is allowed through: holding W keeps walking, holding an
+# arrow keeps scrolling a menu. Every other key acts once per
+# physical press — see Game.handle_event.
+REPEATABLE_KEYS = frozenset({
+    pygame.K_w, pygame.K_s, pygame.K_a, pygame.K_d,
+    pygame.K_UP, pygame.K_DOWN, pygame.K_LEFT, pygame.K_RIGHT,
+    pygame.K_q, pygame.K_e,
+})
 
 
 def _shade(color, factor):
@@ -2947,6 +2956,7 @@ class Game:
         self.fx = []  # active battle animation effects (see _spawn_fx)
         self._enemy_screen_pos = {}  # id(enemy) -> (cx, y_bottom, w, h)
         self.battle_intro_t = None  # secs into encounter intro; None = none/complete
+        self._held_keys = set()  # keys physically down right now (repeat guard)
 
     # -- floors ----------------------------------------------------------
     def _load_floor(self, idx):
@@ -3153,7 +3163,7 @@ class Game:
             else:
                 self.log_lines.append("Fusion needs at least 2 demons in your party.")
             return
-        elif key == pygame.K_F5:
+        elif key in (pygame.K_F5, pygame.K_5):
             self._stash_opened()
             self._stash_visited()
             save_game(self.party, self.floor_index, self.player,
@@ -3161,7 +3171,7 @@ class Game:
                       visited_tiles=self._visited_by_floor)
             self.log_lines.append("Game saved.")
             return
-        elif key == pygame.K_F9:
+        elif key in (pygame.K_F9, pygame.K_9):
             data = load_game()
             if data:
                 self.floor_index = data["floor"]
@@ -3753,7 +3763,7 @@ class Game:
             draw_text(surface, "— style dungeon crawler —", 320, 200, CYAN, 24)
             draw_text(surface, "A fan-made tribute. Not affiliated with Atlus.", 300, 230, (150, 150, 170), 18)
             draw_text(surface, "Press ENTER to enter the dungeon", 300, 300, WHITE, 24)
-            draw_text(surface, "WASD move / turn  Q,E strafe  M map  F fusion  TAB status  F5 save", 240, 340, WHITE, 20)
+            draw_text(surface, "WASD move / turn  Q,E strafe  M map  F fusion  TAB status  F5/5 save", 240, 340, WHITE, 20)
             draw_text(surface, "Talk to demons. Recruit them. Fuse them. Beat the Minotaur.", 220, 370, WHITE, 20)
             return
         if self.state in ("win", "gameover"):
@@ -3782,7 +3792,7 @@ class Game:
         draw_panel(surface, pygame.Rect(580, 388, 372, 130))
         for i, line in enumerate(self.log_lines[-5:]):
             draw_text(surface, line, 590, 396 + i * 26, WHITE, 17)
-        draw_text(surface, "WASD move  Q/E strafe  M map  F fusion  TAB status  F5 save", 580, 522, DIM, 16)
+        draw_text(surface, "WASD move  Q/E strafe  M map  F fusion  TAB status  F5/5 save", 580, 522, DIM, 16)
         if self.show_map:
             draw_automap(surface, self.floor_map, self.player, x=620, y=20)
         if self.state == "levelup":
@@ -3962,6 +3972,30 @@ class Game:
         if self.state == "explore":
             self.player.update(dt)
 
+    def handle_event(self, event):
+        """Dispatch one pygame event; return False to quit.
+
+        Browsers auto-repeat held keys (desktop pygame does not), so
+        in the browser build a slightly-long press of M/Tab/Enter
+        would otherwise toggle twice or double-confirm. A repeated
+        KEYDOWN for a key that is still physically held is therefore
+        ignored, except for REPEATABLE_KEYS (movement/menu scroll),
+        where holding the key is meant to keep acting."""
+        if event.type == pygame.QUIT:
+            return False
+        if event.type == pygame.KEYUP:
+            self._held_keys.discard(event.key)
+            return True
+        if event.type != pygame.KEYDOWN:
+            return True
+        if event.key in self._held_keys and event.key not in REPEATABLE_KEYS:
+            return True  # auto-repeat of a held key: act once per press
+        self._held_keys.add(event.key)
+        if event.key == pygame.K_ESCAPE and self.state == "explore":
+            return False
+        self.handle_key(event.key)
+        return True
+
     async def run(self):
         pygame.init()
         self.screen = pygame.display.set_mode((SCREEN_W, SCREEN_H))
@@ -3971,13 +4005,12 @@ class Game:
         while running:
             dt = self.clock.tick(30) / 1000.0
             for event in pygame.event.get():
-                if event.type == pygame.QUIT:
+                if not self.handle_event(event):
                     running = False
-                elif event.type == pygame.KEYDOWN:
-                    if event.key == pygame.K_ESCAPE and self.state == "explore":
-                        running = False
-                    else:
-                        self.handle_key(event.key)
+            # Forget keys no longer physically held (focus lost
+            # mid-hold means no KEYUP ever arrives for them).
+            pressed = pygame.key.get_pressed()
+            self._held_keys = {k for k in self._held_keys if pressed[k]}
             self.update(dt)
             self.render(self.screen)
             pygame.display.flip()

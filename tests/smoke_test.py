@@ -73,6 +73,59 @@ class SmokeTest(unittest.TestCase):
         surf = pygame.Surface((960, 540))
         game.render(surf)
 
+    def test_key_repeat_guard(self):
+        # Browsers auto-repeat held keys; desktop pygame does not.
+        # handle_event must act once per physical press for action
+        # keys (M toggles once even if KEYDOWN repeats while held —
+        # the "minimap doesn't work on Mac" report), while movement
+        # keys may repeat (hold W to keep walking).
+        def ev(type_, key):
+            return pygame.event.Event(type_, key=key)
+        game = Game(rng=random.Random(1))
+        game.handle_event(ev(pygame.KEYDOWN, pygame.K_RETURN))
+        game.handle_event(ev(pygame.KEYUP, pygame.K_RETURN))
+        self.assertEqual(game.state, "explore")
+        # Press M and hold it: repeat KEYDOWNs must not re-toggle.
+        game.handle_event(ev(pygame.KEYDOWN, pygame.K_m))
+        self.assertTrue(game.show_map)
+        game.handle_event(ev(pygame.KEYDOWN, pygame.K_m))  # auto-repeat
+        game.handle_event(ev(pygame.KEYDOWN, pygame.K_m))  # auto-repeat
+        self.assertTrue(game.show_map)
+        # Release and press again: toggles off.
+        game.handle_event(ev(pygame.KEYUP, pygame.K_m))
+        game.handle_event(ev(pygame.KEYDOWN, pygame.K_m))
+        self.assertFalse(game.show_map)
+        game.handle_event(ev(pygame.KEYUP, pygame.K_m))
+        # Movement repeats: two W KEYDOWNs without a KEYUP move twice
+        # (resetting any random encounter between them).
+        start_x = game.player.x
+        game.handle_event(ev(pygame.KEYDOWN, pygame.K_w))
+        game.state = "explore"
+        game.battle = None
+        game.handle_event(ev(pygame.KEYDOWN, pygame.K_w))  # auto-repeat
+        self.assertEqual(game.player.x, start_x + 2)
+        game.handle_event(ev(pygame.KEYUP, pygame.K_w))
+
+    def test_digit_keys_save_and_load(self):
+        # Mac laptops send media keys for F5/F9, so 5/9 are accepted
+        # as save/load alternates.
+        import src.save as save_mod
+        with tempfile.TemporaryDirectory() as tmp:
+            old_path = save_mod.SAVE_PATH
+            save_mod.SAVE_PATH = os.path.join(tmp, "save.json")
+            try:
+                game = Game(rng=random.Random(1))
+                game.state = "explore"
+                game.player.x, game.player.y = 3, 1
+                game.handle_key(pygame.K_5)
+                self.assertTrue(os.path.exists(save_mod.SAVE_PATH))
+                game2 = Game(rng=random.Random(1))
+                game2.state = "explore"
+                game2.handle_key(pygame.K_9)
+                self.assertEqual((game2.player.x, game2.player.y), (3, 1))
+            finally:
+                save_mod.SAVE_PATH = old_path
+
     def test_audio_music_and_sfx(self):
         # Verifies the starter audio end-to-end through the game, not
         # just by decoding the files: music starts on leaving the

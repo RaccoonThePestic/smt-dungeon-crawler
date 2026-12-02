@@ -16,7 +16,7 @@ the single-file game compiled to WebAssembly with
 [pygbag](https://pygame-web.github.io/). First load fetches the
 Python runtime (about 10–20 MB, then cached); click the canvas and
 press Enter to start. A keyboard is required — there are no touch
-controls. Saves (F5/F9) live in the browser's storage, not a file.
+controls. Saves (F5/F9, or 5/9) live in the browser's storage, not a file.
 One known gap: the synthesised music doesn't play in the browser
 (the mixer can't load the in-memory track there) — the game runs
 silently; everything else works.
@@ -50,7 +50,7 @@ Tested with Python 3.12 and pygame 2.6.1.
 | M | Toggle automap |
 | F | Demon fusion (needs 2+ demons) |
 | Tab | Ally status screen (stats, skills, affinities; Del releases the selected demon) |
-| F5 / F9 | Save / load (`save.json`) |
+| F5 / F9 (or 5 / 9) | Save / load (`save.json`) |
 | Enter / Space | Confirm |
 | Esc | Back / quit (in exploration) |
 | R | Restart after win / game over |
