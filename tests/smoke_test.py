@@ -2231,6 +2231,156 @@ class SmokeTest(unittest.TestCase):
         self.assertEqual(len(game.battle.log), log_len)
         self.assertEqual(game.battle.current_actor(), "Hero")
 
+    # -- healing spring ('H' tile) --------------------------------------
+    def _heal_game(self):
+        """A game on Floor 1 whose rng never rolls an encounter, so
+        stepping around the spring is deterministic."""
+        class NoEncounter:
+            def random(self):
+                return 0.99
+        game = Game(rng=NoEncounter())
+        game.state = "explore"
+        return game
+
+    def _step_onto_spring(self, game):
+        """Stand west of the spring at (3, 1), face east, step on it."""
+        game.player.x, game.player.y, game.player.direction = 3, 1, 1
+        game.player.sync_view()
+        game.handle_key(pygame.K_w)
+        self.assertEqual(game.player.pos, (4, 1))
+        self.assertEqual(game.state, "heal")
+
+    def test_heal_tile_placement(self):
+        # Exactly one 'H' on Floor 1 (builtin and JSON), none on the
+        # other floors; it is walkable and exposed via heal_tiles.
+        m1 = FloorMap.builtin(0)
+        self.assertEqual(m1.heal_tiles, [(4, 1)])
+        self.assertEqual(m1.tile_at(4, 1), "H")
+        self.assertTrue(m1.is_walkable(4, 1))
+        self.assertFalse(m1.is_wall(4, 1))
+        for i in (1, 2):
+            m = FloorMap.builtin(i)
+            self.assertEqual(m.heal_tiles, [], f"floor {i + 1}")
+            self.assertNotIn("H", "".join("".join(r) for r in m.grid))
+        with open(os.path.join(ROOT, "assets", "maps", "floor1.json")) as f:
+            data = json.load(f)
+        h_tiles = {(x, y) for y, row in enumerate(data["grid"])
+                   for x, ch in enumerate(row) if ch == "H"}
+        self.assertEqual(h_tiles, {(4, 1)})
+        # Custom maps with 'H' parse the same way.
+        custom = FloorMap(["#####", "#S.H#", "#####"], floor_index=0)
+        self.assertEqual(custom.heal_tiles, [(3, 1)])
+        self.assertTrue(custom.is_walkable(3, 1))
+
+    def test_heal_spring_restores_party(self):
+        # Stepping on 'H' opens the heal menu; paying restores the
+        # Hero and every demon (a 0-HP demon comes back) and
+        # deducts exactly HEAL_COST.
+        from src.game import HEAL_COST
+        game = self._heal_game()
+        hurt = Demon("Kodama")
+        hurt.hp, hurt.mp = 5, 1
+        dead = Demon("Pixie")
+        dead.hp, dead.mp = 0, 0
+        game.party.recruit(hurt)
+        game.party.recruit(dead)
+        game.party.hp, game.party.mp = 12, 3
+        game.party.macca = 200
+        self._step_onto_spring(game)
+        surf = pygame.Surface((960, 540))
+        game.render(surf)  # heal menu over the dungeon view
+        game.handle_key(pygame.K_RETURN)  # "Heal party" is selected
+        self.assertEqual(game.state, "explore")
+        self.assertEqual(game.party.macca, 200 - HEAL_COST)
+        self.assertEqual((game.party.hp, game.party.mp),
+                         (game.party.max_hp, game.party.max_mp))
+        self.assertEqual((hurt.hp, hurt.mp), (hurt.max_hp, hurt.max_mp))
+        self.assertEqual((dead.hp, dead.mp), (dead.max_hp, dead.max_mp))
+        self.assertTrue(dead.is_alive())
+
+    def test_heal_spring_no_charge_cases(self):
+        # Can't afford it: nothing healed, nothing deducted. Already
+        # full: also no charge. Both say so in the log.
+        from src.game import HEAL_COST
+        game = self._heal_game()
+        game.party.hp = 10
+        game.party.macca = HEAL_COST - 1
+        self._step_onto_spring(game)
+        game.handle_key(pygame.K_RETURN)
+        self.assertEqual(game.state, "explore")
+        self.assertEqual(game.party.hp, 10)
+        self.assertEqual(game.party.macca, HEAL_COST - 1)
+        self.assertIn("Not enough Macca", game.log_lines[-1])
+        # Full party (fresh game, everyone at max): no charge.
+        game = self._heal_game()
+        game.party.recruit(Demon("Pixie"))
+        game.party.macca = 200
+        self._step_onto_spring(game)
+        game.handle_key(pygame.K_RETURN)
+        self.assertEqual(game.party.macca, 200)
+        self.assertIn("already fully rested", game.log_lines[-1])
+
+    def test_heal_spring_guard_and_reopen(self):
+        # Esc (or Leave) closes without healing; standing on the
+        # tile does not reopen the menu; stepping off and back on
+        # does — the spring is repeatable.
+        game = self._heal_game()
+        game.party.hp = 10
+        game.party.macca = 200
+        self._step_onto_spring(game)
+        game.handle_key(pygame.K_ESCAPE)
+        self.assertEqual(game.state, "explore")
+        self.assertEqual(game.party.hp, 10)
+        self.assertEqual(game.party.macca, 200)
+        # Still on the tile: a further step-check must not reopen it.
+        game._after_step(True)
+        self.assertEqual(game.state, "explore")
+        # Step off (west), then back on: the menu opens again.
+        game.player.direction = 3  # west
+        game.handle_key(pygame.K_w)
+        self.assertEqual(game.player.pos, (3, 1))
+        self.assertEqual(game.state, "explore")
+        game.player.direction = 1  # east
+        game.handle_key(pygame.K_w)
+        self.assertEqual(game.player.pos, (4, 1))
+        self.assertEqual(game.state, "heal")
+        # The Leave entry also closes without healing.
+        game.handle_key(pygame.K_DOWN)
+        game.handle_key(pygame.K_RETURN)
+        self.assertEqual(game.state, "explore")
+        self.assertEqual(game.party.hp, 10)
+        self.assertEqual(game.party.macca, 200)
+
+    def test_heal_marker_and_automap(self):
+        # The spring gets a billboard marker (visible from the
+        # start, facing east down the entrance corridor) and a
+        # distinct automap cell once revealed.
+        from src.raycaster import marker_tiles, visible_markers
+        game = self._heal_game()
+        self.assertIn(("heal", 4, 1), marker_tiles(game.floor_map))
+        surf = pygame.Surface((960, 380))
+        game.player.x, game.player.y, game.player.direction = 1, 1, 1
+        game.player.sync_view()
+        game.raycaster.render(surf, game.floor_map, game.player)
+        markers = visible_markers(game.floor_map, game.player, 960, 380,
+                                  game.raycaster.zbuffer)
+        heals = [m for m in markers if m["kind"] == "heal"]
+        self.assertEqual(len(heals), 1)
+        self.assertEqual(heals[0]["tile"], (4, 1))
+        self.assertGreater(heals[0]["w"], 10)
+        # Full frame with the marker in view renders cleanly, and
+        # the automap draws the revealed spring cell.
+        full = pygame.Surface((960, 540))
+        game.floor_map.mark_visited(4, 1)
+        game.show_map = True
+        game.render(full)
+        # The spring cell is the green '+' cell: green-dominant.
+        # Automap at x=620,y=20, cell=14: cell (4,1) spans
+        # x 684..696, y 60..72; sample off-centre to miss the '+'.
+        px = full.get_at((686, 62))
+        self.assertGreater(px.g, px.r)
+        self.assertGreater(px.g, px.b)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

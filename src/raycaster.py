@@ -26,6 +26,7 @@ MARKER_SIZES = {
     "chest": (0.55, 0.38),
     "stairs_down": (0.70, 0.80),
     "stairs_up": (0.70, 0.80),
+    "heal": (0.60, 0.70),
 }
 
 # Per-floor colour palettes: every floor gets its own wall tint and
@@ -54,14 +55,16 @@ def floor_palette(floor_index):
 def marker_tiles(floor_map):
     """Special tiles that get a billboard marker: (kind, x, y) list.
 
-    Unopened chests, the stairs down ('D'), and — on floors 2+ only —
-    the start tile ('S'), which is the stairs back up. Floor 1's 'S'
-    is the dungeon entrance and gets no marker. Opened chests draw
-    nothing."""
+    Unopened chests, the stairs down ('D'), the healing spring(s)
+    ('H'), and — on floors 2+ only — the start tile ('S'), which is
+    the stairs back up. Floor 1's 'S' is the dungeon entrance and
+    gets no marker. Opened chests draw nothing."""
     tiles = []
     for i, c in enumerate(floor_map.chests):
         if i not in floor_map.opened_chests:
             tiles.append(("chest", c["x"], c["y"]))
+    for hx, hy in getattr(floor_map, "heal_tiles", ()):
+        tiles.append(("heal", hx, hy))
     if floor_map.stairs:
         tiles.append(("stairs_down", floor_map.stairs[0], floor_map.stairs[1]))
     if floor_map.floor_index > 0:

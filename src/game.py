@@ -24,7 +24,8 @@ from .map import FloorMap
 from .party import ITEMS, STAT_POINT_ORDER, Party
 from .player import Player
 from .raycaster import Raycaster, visible_markers
-from .ui import (draw_automap, draw_command_row, draw_enemy_info, draw_levelup,
+from .ui import (draw_automap, draw_command_row, draw_enemy_info, draw_heal_menu,
+                 draw_levelup,
                  draw_log, draw_menu, draw_panel, draw_party_grid, draw_status,
                  draw_status_screen, draw_text, party_grid_slot_rect,
                  CYAN, DIM, GOLD, GREEN, RED, WHITE)
@@ -35,6 +36,7 @@ BATTLE_MENU = ["FIGHT", "SKILL", "TALK", "ITEM", "ANALYZE", "FLEE"]
 DEMON_MENU = ["FIGHT", "SKILL", "DEFEND"]
 TALK_MENU = ["Be friendly", "Offer 20 Macca", "Threaten"]
 ENCOUNTER_CHANCE = 1 / 7
+HEAL_COST = 50  # Macca for a full party HP/MP restore at a healing spring ('H')
 INTRO_DURATION = 0.7  # seconds: enemies scale/fade in at battle start
 
 # Battle fx (attack animations): colours per skill element, and the
@@ -143,6 +145,36 @@ def _draw_stairs_marker(surf, w, h, shade, up):
     pygame.draw.rect(surf, edge, (0, 0, w, h), 1)
 
 
+def _draw_heal_marker(surf, w, h, shade):
+    """Procedural healing-spring billboard: a stone basin with a
+    glowing green cross hovering over it, so the spring reads as
+    "heal here" from down the corridor."""
+    stone = _shade((110, 110, 130), shade)
+    stone_dark = _shade((58, 58, 74), shade)
+    glow = _shade((70, 230, 120), shade)
+    core = _shade((190, 255, 210), shade)
+    # Basin: a trapezoid-ish stone bowl at the bottom.
+    basin_y = int(h * 0.72)
+    pygame.draw.rect(surf, stone, (int(w * 0.08), basin_y, int(w * 0.84), h - basin_y))
+    pygame.draw.rect(surf, stone_dark, (int(w * 0.08), basin_y, int(w * 0.84), max(1, h // 14)))
+    pygame.draw.rect(surf, stone_dark, (int(w * 0.42), int(h * 0.88), int(w * 0.16), h - int(h * 0.88)))
+    # Green cross: thick bars with a brighter core.
+    cx, cy = w // 2, int(h * 0.36)
+    arm = max(3, w // 5)
+    bar = max(2, w // 7)
+    pygame.draw.rect(surf, glow, (cx - bar // 2, cy - arm, bar, arm * 2))
+    pygame.draw.rect(surf, glow, (cx - arm, cy - bar // 2, arm * 2, bar))
+    inner = max(1, bar // 3)
+    pygame.draw.rect(surf, core, (cx - inner // 2, cy - arm + 2, inner, arm * 2 - 4))
+    pygame.draw.rect(surf, core, (cx - arm + 2, cy - inner // 2, arm * 2 - 4, inner))
+    # Sparkles either side of the cross.
+    for sx, sy in ((int(w * 0.14), int(h * 0.18)), (int(w * 0.84), int(h * 0.24)),
+                   (int(w * 0.2), int(h * 0.55)), (int(w * 0.78), int(h * 0.58))):
+        r = max(1, w // 14)
+        pygame.draw.line(surf, core, (sx - r, sy), (sx + r, sy), 1)
+        pygame.draw.line(surf, core, (sx, sy - r), (sx, sy + r), 1)
+
+
 class Game:
     def __init__(self, assets=None, rng=None):
         self.assets = assets or AssetManager().load_all()
@@ -162,11 +194,16 @@ class Game:
         # standing there must not re-fire the stairs trigger. Cleared
         # as soon as the player steps onto any other tile.
         self._stairs_guard = None
+        # Healing-spring tile (floor, x, y) whose menu was just
+        # opened: standing on it must not instantly reopen the menu
+        # after it closes. Same pattern as _stairs_guard — cleared
+        # as soon as the player steps onto any other tile.
+        self._heal_guard = None
         self.floor_map = self._load_floor(0)
         self.player = Player()
         self.player.set_start(self.floor_map)
         self.floor_map.mark_visited(*self.player.pos)
-        self.state = "title"  # title, explore, battle, fusion, levelup, status, win, gameover
+        self.state = "title"  # title, explore, battle, fusion, heal, levelup, status, win, gameover
         self.show_map = False
         self.log_lines = ["You enter the dungeon. Find the stairs down..."]
         self.battle = None
@@ -179,6 +216,7 @@ class Game:
         self.item_sub_idx = 0  # item-submenu position to return to from 'use_on'
         self.fusion_idx = 0
         self.fusion_selected = []
+        self.heal_idx = 0  # selected entry on the healing-spring menu
         self.levelup_idx = 0  # selected stat on the level-up screen
         self.status_idx = 0  # selected ally on the status screen
         self.screen = None
@@ -262,6 +300,20 @@ class Game:
             if tile == "S" and self.floor_index > 0:
                 self.ascend()
                 return
+        # Healing spring: stepping on 'H' opens the paid-restore
+        # menu. The guard stops it reopening the moment the menu
+        # closes while the player is still standing on the tile;
+        # stepping off and back on clears it, so the spring stays
+        # repeatable. No random encounter on the spring tile.
+        if self._heal_guard == (self.floor_index, x, y):
+            pass  # just closed the menu here; don't reopen
+        else:
+            self._heal_guard = None
+            if tile == "H":
+                self._heal_guard = (self.floor_index, x, y)
+                self.heal_idx = 0
+                self.state = "heal"
+                return
         if tile == "B":
             self.start_boss_battle()
             return
@@ -335,6 +387,9 @@ class Game:
             return
         if self.state == "fusion":
             self._handle_fusion_key(key)
+            return
+        if self.state == "heal":
+            self._handle_heal_key(key)
             return
         if self.state == "levelup":
             self._handle_levelup_key(key)
@@ -620,6 +675,48 @@ class Game:
                 self.fusion_selected = []
                 self.state = "explore"
 
+    def _handle_heal_key(self, key):
+        """Healing spring: Up/Down picks Heal/Leave, Enter confirms,
+        Esc leaves. Healing pays HEAL_COST and fully restores the
+        Hero and every recruited demon — including demons at 0 HP,
+        who come back. Nothing is charged when the party is already
+        full or the player can't afford it."""
+        if key == pygame.K_ESCAPE:
+            self.state = "explore"
+            return
+        if key == pygame.K_UP:
+            self.heal_idx = (self.heal_idx - 1) % 2
+        elif key == pygame.K_DOWN:
+            self.heal_idx = (self.heal_idx + 1) % 2
+        elif key == pygame.K_RETURN:
+            if self.heal_idx == 1:  # Leave
+                self.state = "explore"
+                return
+            if self._party_fully_rested():
+                self.log_lines.append("The party is already fully rested.")
+            elif self.party.macca < HEAL_COST:
+                self.log_lines.append(
+                    f"Not enough Macca — the spring costs {HEAL_COST}.")
+            else:
+                self.party.macca -= HEAL_COST
+                self.party.hp = self.party.max_hp
+                self.party.mp = self.party.max_mp
+                for demon in self.party.demons:
+                    demon.hp = demon.max_hp
+                    demon.mp = demon.max_mp
+                self.log_lines.append(
+                    f"The spring restores the party. (-{HEAL_COST} Macca)")
+                self.audio.play_sfx("chest")
+            self.state = "explore"
+
+    def _party_fully_rested(self):
+        """True when the Hero and every recruited demon (dead ones
+        count as not rested) are at full HP and MP."""
+        if self.party.hp < self.party.max_hp or self.party.mp < self.party.max_mp:
+            return False
+        return all(d.hp >= d.max_hp and d.mp >= d.max_mp
+                   for d in self.party.demons)
+
     def _handle_levelup_key(self, key):
         """Level-up allocation: Up/Down pick a stat, Enter/Right
         spends a point on it. The screen closes by itself when the
@@ -873,7 +970,7 @@ class Game:
 
     # -- rendering --------------------------------------------------------
     def _draw_markers(self, surface):
-        """Draw chest/stairs billboards over the raycast view.
+        """Draw chest/stairs/healing-spring billboards over the raycast view.
 
         `surface` is the view subsurface the raycaster just drew, so
         its z-buffer still describes this exact frame. Each marker is
@@ -891,6 +988,8 @@ class Game:
             tmp = pygame.Surface((w, h), pygame.SRCALPHA)
             if m["kind"] == "chest":
                 _draw_chest_marker(tmp, w, h, shade)
+            elif m["kind"] == "heal":
+                _draw_heal_marker(tmp, w, h, shade)
             else:
                 _draw_stairs_marker(tmp, w, h, shade, up=m["kind"] == "stairs_up")
             x0 = int(m["cx"] - w / 2)
@@ -953,6 +1052,10 @@ class Game:
             # Ally status screen over the dungeon view, same backdrop.
             draw_status_screen(surface, self.party, self.status_idx,
                                x=60, y=40, w=840, h=420)
+        if self.state == "heal":
+            # Healing-spring menu over the dungeon view, same backdrop.
+            draw_heal_menu(surface, self.party, HEAL_COST, self.heal_idx,
+                           x=240, y=90, w=480)
 
     def _render_battle(self, surface):
         # Layout (960x540): enemies 0..~220, command row 228..258,

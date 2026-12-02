@@ -180,9 +180,18 @@ def draw_automap(surface, floor_map, player, x=560, y=8, cell=14):
                 color = RED
             elif tile == "C":
                 color = (90, 200, 120)
+            elif tile == "H":
+                color = (40, 170, 80)
             else:
                 color = (40, 36, 60)
-            pygame.draw.rect(surface, color, (x + 8 + tx * cell, y + 26 + ty * cell, cell - 1, cell - 1))
+            cell_x, cell_y = x + 8 + tx * cell, y + 26 + ty * cell
+            pygame.draw.rect(surface, color, (cell_x, cell_y, cell - 1, cell - 1))
+            if tile == "H":
+                # Healing spring: a white '+' on the green cell, so it
+                # reads differently from a chest at a glance.
+                cx, cy = cell_x + cell // 2, cell_y + cell // 2
+                pygame.draw.line(surface, WHITE, (cx - 3, cy), (cx + 3, cy), 2)
+                pygame.draw.line(surface, WHITE, (cx, cy - 3), (cx, cy + 3), 2)
     # Player arrow
     cx, cy = x + 8 + player.x * cell + cell // 2, y + 26 + player.y * cell + cell // 2
     pygame.draw.circle(surface, GOLD, (cx, cy), 5)
@@ -250,6 +259,33 @@ def draw_levelup(surface, party, selected, x, y, w):
         draw_text(surface, f"Learned {skill}!", x + 16, line_y, GREEN, 20)
         line_y += 22
     draw_text(surface, "Up/Down choose · ENTER spend point",
+              x + 16, y + height - 26, DIM, 16)
+
+
+def draw_heal_menu(surface, party, cost, selected, x, y, w):
+    """Healing-spring menu: the flat cost, who would be restored
+    (Hero + every recruited demon, dead ones included), and the
+    Heal / Leave choice. `selected` is 0 (Heal) or 1 (Leave).
+    Height grows with the party size."""
+    allies = [("Hero", party.hp, party.max_hp, party.mp, party.max_mp)]
+    allies += [(d.name, d.hp, d.max_hp, d.mp, d.max_mp) for d in party.demons]
+    height = 184 + 22 * len(allies)
+    draw_panel(surface, pygame.Rect(x, y, w, height))
+    draw_text(surface, "HEALING SPRING", x + 16, y + 10, GOLD, 24)
+    draw_text(surface,
+              f"Restore the whole party's HP and MP for {cost} Macca?",
+              x + 16, y + 42, WHITE, 19)
+    draw_text(surface, f"Your Macca: {party.macca}", x + 16, y + 66, CYAN, 18)
+    line_y = y + 92
+    for name, hp, max_hp, mp, max_mp in allies:
+        color = RED if hp <= 0 else WHITE
+        draw_text(surface,
+                  f"{name}:  HP {hp}/{max_hp}   MP {mp}/{max_mp}",
+                  x + 16, line_y, color, 18)
+        line_y += 22
+    draw_menu(surface, [f"Heal party ({cost} Macca)", "Leave"],
+              selected, x + 16, line_y + 6, size=20)
+    draw_text(surface, "Up/Down choose · ENTER confirm · ESC leave",
               x + 16, y + height - 26, DIM, 16)
 
 def draw_status_screen(surface, party, selected, x, y, w, h):

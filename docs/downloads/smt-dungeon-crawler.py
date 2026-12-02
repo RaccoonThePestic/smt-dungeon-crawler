@@ -66,7 +66,7 @@ SAVE_PATH = os.path.join(BASE_DIR, "save.json")
 EMBEDDED_DEMON_JSON = {'Jack Frost': {'attack': 11, 'color': [190, 225, 255], 'defense': 6, 'exp': 26, 'hp': 42, 'level': 4, 'macca': 35, 'mp': 22, 'resist': ['ice'], 'skills': ['Bufu', 'Dia'], 'sprite': 'jack_frost.png', 'talk': 'Hee-ho! Jack Frost is here, ho!', 'weak': ['fire']}, 'Ukobach': {'attack': 13, 'color': [240, 105, 35], 'defense': 6, 'exp': 35, 'hp': 48, 'level': 5, 'macca': 40, 'mp': 15, 'resist': ['fire'], 'skills': ['Agi'], 'sprite': 'ukobach.png', 'talk': 'Hee! Ukobach keeps the fire burning!', 'weak': ['ice']}, 'Pixie': {'attack': 8, 'color': [255, 170, 220], 'defense': 4, 'exp': 14, 'hp': 28, 'level': 2, 'macca': 22, 'mp': 18, 'resist': ['elec'], 'skills': ['Dia', 'Zio'], 'sprite': 'pixie.png', 'talk': "Hee-hee! I'm Pixie, fairy of the forest!", 'weak': ['fire']}}
 
 # Embedded copies of assets/maps/floor1-3.json.
-EMBEDDED_MAPS = [{'name': 'Floor 1', 'grid': ['##############', '#S...#......##', '#....#..C...##', '#.##...##...##', '#.#....#....##', '#.#.##.#.##.##', '#...#..#....##', '##..#..###..##', '#...#......C##', '#.#####.##..##', '#.....#...#.##', '#.C...#...#.##', '#.....#..D..##', '##############'], 'chests': [{'x': 8, 'y': 2, 'item': 'Medicine'}, {'x': 11, 'y': 8, 'item': 'Life Stone'}, {'x': 2, 'y': 11, 'item': 'Macca x80'}]}, {'name': 'Floor 2', 'grid': ['##############', '#S..#....#...#', '#...#..#.#.C.#', '#.###..#.#...#', '#.....#...#..#', '#.##..#.###..#', '#.#...#.#....#', '#.#.###.#.##.#', '#...#...#....#', '###.#.###.##.#', '#C..#.....#..#', '#.###.##..#..#', '#....#...#D..#', '##############'], 'chests': [{'x': 11, 'y': 2, 'item': 'Chakra Drop'}, {'x': 1, 'y': 10, 'item': 'Bead'}]}, {'name': 'Floor 3', 'grid': ['##############', '#S...#......##', '#.##.#..##..##', '#....#..#..C##', '##.###..#...##', '#....#..##..##', '#.##...#...###', '#.#.##.#.#..##', '#.#....#.#..##', '#.######.#.###', '#C....#..#..##', '#.##..#..#B.##', '#....#...#..##', '##############'], 'chests': [{'x': 11, 'y': 3, 'item': 'Bead'}, {'x': 1, 'y': 10, 'item': 'Life Stone'}]}]
+EMBEDDED_MAPS = [{'name': 'Floor 1', 'grid': ['##############', '#S..H#......##', '#....#..C...##', '#.##...##...##', '#.#....#....##', '#.#.##.#.##.##', '#...#..#....##', '##..#..###..##', '#...#......C##', '#.#####.##..##', '#.....#...#.##', '#.C...#...#.##', '#.....#..D..##', '##############'], 'chests': [{'x': 8, 'y': 2, 'item': 'Medicine'}, {'x': 11, 'y': 8, 'item': 'Life Stone'}, {'x': 2, 'y': 11, 'item': 'Macca x80'}]}, {'name': 'Floor 2', 'grid': ['##############', '#S..#....#...#', '#...#..#.#.C.#', '#.###..#.#...#', '#.....#...#..#', '#.##..#.###..#', '#.#...#.#....#', '#.#.###.#.##.#', '#...#...#....#', '###.#.###.##.#', '#C..#.....#..#', '#.###.##..#..#', '#....#...#D..#', '##############'], 'chests': [{'x': 11, 'y': 2, 'item': 'Chakra Drop'}, {'x': 1, 'y': 10, 'item': 'Bead'}]}, {'name': 'Floor 3', 'grid': ['##############', '#S...#......##', '#.##.#..##..##', '#....#..#..C##', '##.###..#...##', '#....#..##..##', '#.##...#...###', '#.#.##.#.#..##', '#.#....#.#..##', '#.######.#.###', '#C....#..#..##', '#.##..#..#B.##', '#....#...#..##', '##############'], 'chests': [{'x': 11, 'y': 3, 'item': 'Bead'}, {'x': 1, 'y': 10, 'item': 'Life Stone'}]}]
 
 # =====================================================================
 # SECTION 1 — synthesised starter audio (runtime, in memory)
@@ -331,9 +331,18 @@ def draw_automap(surface, floor_map, player, x=560, y=8, cell=14):
                 color = RED
             elif tile == "C":
                 color = (90, 200, 120)
+            elif tile == "H":
+                color = (40, 170, 80)
             else:
                 color = (40, 36, 60)
-            pygame.draw.rect(surface, color, (x + 8 + tx * cell, y + 26 + ty * cell, cell - 1, cell - 1))
+            cell_x, cell_y = x + 8 + tx * cell, y + 26 + ty * cell
+            pygame.draw.rect(surface, color, (cell_x, cell_y, cell - 1, cell - 1))
+            if tile == "H":
+                # Healing spring: a white '+' on the green cell, so it
+                # reads differently from a chest at a glance.
+                cx, cy = cell_x + cell // 2, cell_y + cell // 2
+                pygame.draw.line(surface, WHITE, (cx - 3, cy), (cx + 3, cy), 2)
+                pygame.draw.line(surface, WHITE, (cx, cy - 3), (cx, cy + 3), 2)
     # Player arrow
     cx, cy = x + 8 + player.x * cell + cell // 2, y + 26 + player.y * cell + cell // 2
     pygame.draw.circle(surface, GOLD, (cx, cy), 5)
@@ -401,6 +410,33 @@ def draw_levelup(surface, party, selected, x, y, w):
         draw_text(surface, f"Learned {skill}!", x + 16, line_y, GREEN, 20)
         line_y += 22
     draw_text(surface, "Up/Down choose · ENTER spend point",
+              x + 16, y + height - 26, DIM, 16)
+
+
+def draw_heal_menu(surface, party, cost, selected, x, y, w):
+    """Healing-spring menu: the flat cost, who would be restored
+    (Hero + every recruited demon, dead ones included), and the
+    Heal / Leave choice. `selected` is 0 (Heal) or 1 (Leave).
+    Height grows with the party size."""
+    allies = [("Hero", party.hp, party.max_hp, party.mp, party.max_mp)]
+    allies += [(d.name, d.hp, d.max_hp, d.mp, d.max_mp) for d in party.demons]
+    height = 184 + 22 * len(allies)
+    draw_panel(surface, pygame.Rect(x, y, w, height))
+    draw_text(surface, "HEALING SPRING", x + 16, y + 10, GOLD, 24)
+    draw_text(surface,
+              f"Restore the whole party's HP and MP for {cost} Macca?",
+              x + 16, y + 42, WHITE, 19)
+    draw_text(surface, f"Your Macca: {party.macca}", x + 16, y + 66, CYAN, 18)
+    line_y = y + 92
+    for name, hp, max_hp, mp, max_mp in allies:
+        color = RED if hp <= 0 else WHITE
+        draw_text(surface,
+                  f"{name}:  HP {hp}/{max_hp}   MP {mp}/{max_mp}",
+                  x + 16, line_y, color, 18)
+        line_y += 22
+    draw_menu(surface, [f"Heal party ({cost} Macca)", "Leave"],
+              selected, x + 16, line_y + 6, size=20)
+    draw_text(surface, "Up/Down choose · ENTER confirm · ESC leave",
               x + 16, y + height - 26, DIM, 16)
 
 def draw_status_screen(surface, party, selected, x, y, w, h):
@@ -798,7 +834,8 @@ class Player:
 
 A map is a grid of characters:
   '#' wall    '.' floor    'S' start    'D' stairs down    'B' boss
-  'C' chest   'E' exit/goal marker (floor 3, behind the boss)
+  'C' chest   'H' healing spring (paid full HP/MP restore)
+  'E' exit/goal marker (floor 3, behind the boss)
 
 Maps are data-driven: assets/maps/floor1.json etc. override the
 builtins below.  A JSON map is {"name": ..., "grid": ["####...", ...],
@@ -809,7 +846,7 @@ is logged by the asset loader.
 
 FLOOR1 = [
     "##############",
-    "#S...#......##",
+    "#S..H#......##",
     "#....#..C...##",
     "#.##...##...##",
     "#.#....#....##",
@@ -883,6 +920,10 @@ class FloorMap:
         self.start = self._find("S") or (1, 1)
         self.stairs = self._find("D")
         self.boss_pos = self._find("B")
+        # Healing-spring tiles ('H'): stepping on one opens the paid
+        # full-restore menu (see Game). A list, so custom maps may
+        # place more than one.
+        self.heal_tiles = self._find_all("H")
 
     def _find(self, ch):
         for y, row in enumerate(self.grid):
@@ -890,6 +931,10 @@ class FloorMap:
                 if c == ch:
                     return (x, y)
         return None
+
+    def _find_all(self, ch):
+        return [(x, y) for y, row in enumerate(self.grid)
+                for x, c in enumerate(row) if c == ch]
 
     def is_wall(self, x, y):
         if x < 0 or y < 0 or x >= self.w or y >= self.h:
@@ -1911,6 +1956,7 @@ MARKER_SIZES = {
     "chest": (0.55, 0.38),
     "stairs_down": (0.70, 0.80),
     "stairs_up": (0.70, 0.80),
+    "heal": (0.60, 0.70),
 }
 
 # Per-floor colour palettes: every floor gets its own wall tint and
@@ -1939,14 +1985,16 @@ def floor_palette(floor_index):
 def marker_tiles(floor_map):
     """Special tiles that get a billboard marker: (kind, x, y) list.
 
-    Unopened chests, the stairs down ('D'), and — on floors 2+ only —
-    the start tile ('S'), which is the stairs back up. Floor 1's 'S'
-    is the dungeon entrance and gets no marker. Opened chests draw
-    nothing."""
+    Unopened chests, the stairs down ('D'), the healing spring(s)
+    ('H'), and — on floors 2+ only — the start tile ('S'), which is
+    the stairs back up. Floor 1's 'S' is the dungeon entrance and
+    gets no marker. Opened chests draw nothing."""
     tiles = []
     for i, c in enumerate(floor_map.chests):
         if i not in floor_map.opened_chests:
             tiles.append(("chest", c["x"], c["y"]))
+    for hx, hy in getattr(floor_map, "heal_tiles", ()):
+        tiles.append(("heal", hx, hy))
     if floor_map.stairs:
         tiles.append(("stairs_down", floor_map.stairs[0], floor_map.stairs[1]))
     if floor_map.floor_index > 0:
@@ -2691,6 +2739,7 @@ def target_marker_points(cx, sprite_top_y, sprite_w=None):
             (left - 16, MARKER_SIDE_Y - 9),
             (left - 16, MARKER_SIDE_Y + 9)]
 ENCOUNTER_CHANCE = 1 / 7
+HEAL_COST = 50  # Macca for a full party HP/MP restore at a healing spring ('H')
 INTRO_DURATION = 0.7  # seconds: enemies scale/fade in at battle start
 
 
@@ -2749,6 +2798,36 @@ def _draw_stairs_marker(surf, w, h, shade, up):
     pygame.draw.rect(surf, edge, (0, 0, w, h), 1)
 
 
+def _draw_heal_marker(surf, w, h, shade):
+    """Procedural healing-spring billboard: a stone basin with a
+    glowing green cross hovering over it, so the spring reads as
+    "heal here" from down the corridor."""
+    stone = _shade((110, 110, 130), shade)
+    stone_dark = _shade((58, 58, 74), shade)
+    glow = _shade((70, 230, 120), shade)
+    core = _shade((190, 255, 210), shade)
+    # Basin: a trapezoid-ish stone bowl at the bottom.
+    basin_y = int(h * 0.72)
+    pygame.draw.rect(surf, stone, (int(w * 0.08), basin_y, int(w * 0.84), h - basin_y))
+    pygame.draw.rect(surf, stone_dark, (int(w * 0.08), basin_y, int(w * 0.84), max(1, h // 14)))
+    pygame.draw.rect(surf, stone_dark, (int(w * 0.42), int(h * 0.88), int(w * 0.16), h - int(h * 0.88)))
+    # Green cross: thick bars with a brighter core.
+    cx, cy = w // 2, int(h * 0.36)
+    arm = max(3, w // 5)
+    bar = max(2, w // 7)
+    pygame.draw.rect(surf, glow, (cx - bar // 2, cy - arm, bar, arm * 2))
+    pygame.draw.rect(surf, glow, (cx - arm, cy - bar // 2, arm * 2, bar))
+    inner = max(1, bar // 3)
+    pygame.draw.rect(surf, core, (cx - inner // 2, cy - arm + 2, inner, arm * 2 - 4))
+    pygame.draw.rect(surf, core, (cx - arm + 2, cy - inner // 2, arm * 2 - 4, inner))
+    # Sparkles either side of the cross.
+    for sx, sy in ((int(w * 0.14), int(h * 0.18)), (int(w * 0.84), int(h * 0.24)),
+                   (int(w * 0.2), int(h * 0.55)), (int(w * 0.78), int(h * 0.58))):
+        r = max(1, w // 14)
+        pygame.draw.line(surf, core, (sx - r, sy), (sx + r, sy), 1)
+        pygame.draw.line(surf, core, (sx, sy - r), (sx, sy + r), 1)
+
+
 class Game:
     def __init__(self, assets=None, rng=None):
         self.assets = assets or AssetManager().load_all()
@@ -2768,11 +2847,16 @@ class Game:
         # standing there must not re-fire the stairs trigger. Cleared
         # as soon as the player steps onto any other tile.
         self._stairs_guard = None
+        # Healing-spring tile (floor, x, y) whose menu was just
+        # opened: standing on it must not instantly reopen the menu
+        # after it closes. Same pattern as _stairs_guard — cleared
+        # as soon as the player steps onto any other tile.
+        self._heal_guard = None
         self.floor_map = self._load_floor(0)
         self.player = Player()
         self.player.set_start(self.floor_map)
         self.floor_map.mark_visited(*self.player.pos)
-        self.state = "title"  # title, explore, battle, fusion, levelup, status, win, gameover
+        self.state = "title"  # title, explore, battle, fusion, heal, levelup, status, win, gameover
         self.show_map = False
         self.log_lines = ["You enter the dungeon. Find the stairs down..."]
         self.battle = None
@@ -2785,6 +2869,7 @@ class Game:
         self.item_sub_idx = 0  # item-submenu position to return to from 'use_on'
         self.fusion_idx = 0
         self.fusion_selected = []
+        self.heal_idx = 0  # selected entry on the healing-spring menu
         self.levelup_idx = 0  # selected stat on the level-up screen
         self.status_idx = 0  # selected ally on the status screen
         self.screen = None
@@ -2868,6 +2953,20 @@ class Game:
             if tile == "S" and self.floor_index > 0:
                 self.ascend()
                 return
+        # Healing spring: stepping on 'H' opens the paid-restore
+        # menu. The guard stops it reopening the moment the menu
+        # closes while the player is still standing on the tile;
+        # stepping off and back on clears it, so the spring stays
+        # repeatable. No random encounter on the spring tile.
+        if self._heal_guard == (self.floor_index, x, y):
+            pass  # just closed the menu here; don't reopen
+        else:
+            self._heal_guard = None
+            if tile == "H":
+                self._heal_guard = (self.floor_index, x, y)
+                self.heal_idx = 0
+                self.state = "heal"
+                return
         if tile == "B":
             self.start_boss_battle()
             return
@@ -2941,6 +3040,9 @@ class Game:
             return
         if self.state == "fusion":
             self._handle_fusion_key(key)
+            return
+        if self.state == "heal":
+            self._handle_heal_key(key)
             return
         if self.state == "levelup":
             self._handle_levelup_key(key)
@@ -3224,6 +3326,48 @@ class Game:
                 self.fusion_selected = []
                 self.state = "explore"
 
+    def _handle_heal_key(self, key):
+        """Healing spring: Up/Down picks Heal/Leave, Enter confirms,
+        Esc leaves. Healing pays HEAL_COST and fully restores the
+        Hero and every recruited demon — including demons at 0 HP,
+        who come back. Nothing is charged when the party is already
+        full or the player can't afford it."""
+        if key == pygame.K_ESCAPE:
+            self.state = "explore"
+            return
+        if key == pygame.K_UP:
+            self.heal_idx = (self.heal_idx - 1) % 2
+        elif key == pygame.K_DOWN:
+            self.heal_idx = (self.heal_idx + 1) % 2
+        elif key == pygame.K_RETURN:
+            if self.heal_idx == 1:  # Leave
+                self.state = "explore"
+                return
+            if self._party_fully_rested():
+                self.log_lines.append("The party is already fully rested.")
+            elif self.party.macca < HEAL_COST:
+                self.log_lines.append(
+                    f"Not enough Macca — the spring costs {HEAL_COST}.")
+            else:
+                self.party.macca -= HEAL_COST
+                self.party.hp = self.party.max_hp
+                self.party.mp = self.party.max_mp
+                for demon in self.party.demons:
+                    demon.hp = demon.max_hp
+                    demon.mp = demon.max_mp
+                self.log_lines.append(
+                    f"The spring restores the party. (-{HEAL_COST} Macca)")
+                self.audio.play_sfx("chest")
+            self.state = "explore"
+
+    def _party_fully_rested(self):
+        """True when the Hero and every recruited demon (dead ones
+        count as not rested) are at full HP and MP."""
+        if self.party.hp < self.party.max_hp or self.party.mp < self.party.max_mp:
+            return False
+        return all(d.hp >= d.max_hp and d.mp >= d.max_mp
+                   for d in self.party.demons)
+
     def _handle_levelup_key(self, key):
         """Level-up allocation: Up/Down pick a stat, Enter/Right
         spends a point on it. The screen closes by itself when the
@@ -3477,7 +3621,7 @@ class Game:
 
     # -- rendering --------------------------------------------------------
     def _draw_markers(self, surface):
-        """Draw chest/stairs billboards over the raycast view.
+        """Draw chest/stairs/healing-spring billboards over the raycast view.
 
         `surface` is the view subsurface the raycaster just drew, so
         its z-buffer still describes this exact frame. Each marker is
@@ -3495,6 +3639,8 @@ class Game:
             tmp = pygame.Surface((w, h), pygame.SRCALPHA)
             if m["kind"] == "chest":
                 _draw_chest_marker(tmp, w, h, shade)
+            elif m["kind"] == "heal":
+                _draw_heal_marker(tmp, w, h, shade)
             else:
                 _draw_stairs_marker(tmp, w, h, shade, up=m["kind"] == "stairs_up")
             x0 = int(m["cx"] - w / 2)
@@ -3557,6 +3703,10 @@ class Game:
             # Ally status screen over the dungeon view, same backdrop.
             draw_status_screen(surface, self.party, self.status_idx,
                                x=60, y=40, w=840, h=420)
+        if self.state == "heal":
+            # Healing-spring menu over the dungeon view, same backdrop.
+            draw_heal_menu(surface, self.party, HEAL_COST, self.heal_idx,
+                           x=240, y=90, w=480)
 
     def _render_battle(self, surface):
         # Layout (960x540): enemies 0..~220, command row 228..258,

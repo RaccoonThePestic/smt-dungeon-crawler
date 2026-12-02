@@ -2,7 +2,8 @@
 
 A map is a grid of characters:
   '#' wall    '.' floor    'S' start    'D' stairs down    'B' boss
-  'C' chest   'E' exit/goal marker (floor 3, behind the boss)
+  'C' chest   'H' healing spring (paid full HP/MP restore)
+  'E' exit/goal marker (floor 3, behind the boss)
 
 Maps are data-driven: assets/maps/floor1.json etc. override the
 builtins below.  A JSON map is {"name": ..., "grid": ["####...", ...],
@@ -14,7 +15,7 @@ from __future__ import annotations
 
 FLOOR1 = [
     "##############",
-    "#S...#......##",
+    "#S..H#......##",
     "#....#..C...##",
     "#.##...##...##",
     "#.#....#....##",
@@ -88,6 +89,10 @@ class FloorMap:
         self.start = self._find("S") or (1, 1)
         self.stairs = self._find("D")
         self.boss_pos = self._find("B")
+        # Healing-spring tiles ('H'): stepping on one opens the paid
+        # full-restore menu (see Game). A list, so custom maps may
+        # place more than one.
+        self.heal_tiles = self._find_all("H")
 
     def _find(self, ch):
         for y, row in enumerate(self.grid):
@@ -95,6 +100,10 @@ class FloorMap:
                 if c == ch:
                     return (x, y)
         return None
+
+    def _find_all(self, ch):
+        return [(x, y) for y, row in enumerate(self.grid)
+                for x, c in enumerate(row) if c == ch]
 
     def is_wall(self, x, y):
         if x < 0 or y < 0 or x >= self.w or y >= self.h:
