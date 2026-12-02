@@ -871,19 +871,119 @@ class SmokeTest(unittest.TestCase):
         # test_boss_cannot_be_recruited), so the Hero's command row
         # hides them in the boss battle instead of offering dead
         # options. Normal battles keep the full row, and a demon's
-        # turn is unaffected either way.
+        # turn is unaffected either way. ANALYZE works in both.
         game = Game(rng=random.Random(1))
         game.handle_key(pygame.K_RETURN)
         game.start_battle(enemies=[Demon("Pixie")])
         self.assertEqual(game._battle_menu(),
-                         ["FIGHT", "SKILL", "TALK", "ITEM", "FLEE"])
+                         ["FIGHT", "SKILL", "TALK", "ITEM", "ANALYZE", "FLEE"])
         game.start_boss_battle()
         self.assertTrue(game.battle.is_boss)
-        self.assertEqual(game._battle_menu(), ["FIGHT", "SKILL", "ITEM"])
+        self.assertEqual(game._battle_menu(),
+                         ["FIGHT", "SKILL", "ITEM", "ANALYZE"])
         # The Battle-level guards still refuse if called directly.
         game.battle.hero_flee()
         self.assertEqual(game.battle.state, "menu")
         self.assertIn("cannot flee", game.battle.log[-1])
+
+    def test_enemy_info_reports_live_stats(self):
+        # Battle.enemy_info backs the ANALYZE panel: name, level,
+        # current/max HP and MP, weakness and resistance lists —
+        # with live values after damage and MP spent.
+        party = Party()
+        enemy = Demon("Pixie")  # weak to fire, resists elec
+        battle = Battle(party, [enemy], rng=random.Random(1))
+        info = battle.enemy_info()
+        self.assertEqual(info["name"], "Pixie")
+        self.assertEqual(info["level"], enemy.level)
+        self.assertEqual(info["hp"], enemy.max_hp)
+        self.assertEqual(info["max_hp"], enemy.max_hp)
+        self.assertEqual(info["mp"], enemy.max_mp)
+        self.assertEqual(info["max_mp"], enemy.max_mp)
+        self.assertEqual(info["weak"], ["fire"])
+        self.assertEqual(info["resist"], ["elec"])
+        enemy.take_damage(7)
+        enemy.mp -= 4
+        info = battle.enemy_info()
+        self.assertEqual(info["hp"], enemy.max_hp - 7)
+        self.assertEqual(info["mp"], enemy.max_mp - 4)
+        # Explicit index works too; no living enemy -> None.
+        self.assertEqual(battle.enemy_info(0)["name"], "Pixie")
+        enemy.take_damage(9999)
+        self.assertIsNone(battle.enemy_info())
+
+    def test_analyze_costs_no_turn_or_mp(self):
+        # ANALYZE is on the Hero's row, and opening/closing the
+        # panel is pure inspection: the Hero keeps the turn, no MP
+        # is spent, and no enemy turn happens.
+        game = Game(rng=random.Random(1))
+        game.handle_key(pygame.K_RETURN)
+        game.start_battle(enemies=[Demon("Pixie"), Demon("Kodama")])
+        menu = game._battle_menu()
+        self.assertIn("ANALYZE", menu)
+        hp_before = game.party.hp
+        mp_before = game.party.mp
+        log_len = len(game.battle.log)
+        game.battle_menu_idx = menu.index("ANALYZE")
+        game.handle_key(pygame.K_RETURN)
+        self.assertEqual(game.submenu, "analyze")
+        self.assertEqual(game.battle.state, "menu")
+        self.assertEqual(game.battle.current_actor_name(), "Hero")
+        self.assertEqual(game.party.hp, hp_before)
+        self.assertEqual(game.party.mp, mp_before)
+        self.assertEqual(len(game.battle.log), log_len)
+        # Esc closes; the Hero still has their turn.
+        game.handle_key(pygame.K_ESCAPE)
+        self.assertIsNone(game.submenu)
+        self.assertEqual(game.battle.current_actor_name(), "Hero")
+
+    def test_analyze_panel_cycles_targets(self):
+        # With the panel open, Up/Down moves the shared target and
+        # the readout follows; Enter closes it too.
+        game = Game(rng=random.Random(1))
+        game.handle_key(pygame.K_RETURN)
+        game.start_battle(enemies=[Demon("Pixie"), Demon("Kodama")])
+        game.battle_menu_idx = game._battle_menu().index("ANALYZE")
+        game.handle_key(pygame.K_RETURN)
+        self.assertEqual(game.submenu, "analyze")
+        self.assertEqual(game.battle.enemy_info()["name"], "Pixie")
+        game.handle_key(pygame.K_DOWN)
+        self.assertEqual(game.battle.enemy_info()["name"], "Kodama")
+        game.handle_key(pygame.K_UP)
+        self.assertEqual(game.battle.enemy_info()["name"], "Pixie")
+        game.handle_key(pygame.K_RETURN)
+        self.assertIsNone(game.submenu)
+        self.assertEqual(game.battle.current_actor_name(), "Hero")
+
+    def test_analyze_not_on_demon_menu(self):
+        # Analysis is Hero-only: a recruited demon's command row
+        # stays FIGHT / SKILL / DEFEND.
+        game = Game(rng=random.Random(1))
+        game.handle_key(pygame.K_RETURN)
+        game.party.recruit(Demon("Pixie"))
+        game.start_battle(enemies=[Demon("Minotaur")])
+        game.handle_key(pygame.K_RETURN)  # Hero FIGHTs -> demon's turn
+        self.assertEqual(game.battle.current_actor_name(), "Pixie")
+        self.assertEqual(game._battle_menu(), ["FIGHT", "SKILL", "DEFEND"])
+        self.assertNotIn("ANALYZE", game._battle_menu())
+
+    def test_analyze_panel_renders(self):
+        # A battle frame with the panel open draws without error,
+        # including the tall Minotaur sprite in the boss battle
+        # (where ANALYZE is also on the Hero's row).
+        game = Game(rng=random.Random(1))
+        game.handle_key(pygame.K_RETURN)
+        game.start_boss_battle()
+        self.assertEqual(game._battle_menu(),
+                         ["FIGHT", "SKILL", "ITEM", "ANALYZE"])
+        game.battle_menu_idx = game._battle_menu().index("ANALYZE")
+        game.handle_key(pygame.K_RETURN)
+        self.assertEqual(game.submenu, "analyze")
+        surf = pygame.Surface((960, 540))
+        game.render(surf)  # must not raise
+        # Damage the boss; the live readout must still render.
+        game.battle.enemies[0].take_damage(50)
+        game.render(surf)
 
     def test_maps_and_chests(self):
         for i in range(3):

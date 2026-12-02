@@ -344,6 +344,33 @@ def draw_log(surface, lines, x=8, y=430, w=780, line_h=22):
         draw_text(surface, line, x + 10, y + 8 + i * line_h, WHITE, 19)
 
 
+def draw_enemy_info(surface, info, x, y, w):
+    """Analysis panel for one enemy: name + level, HP/MP bars with
+    numbers, weakness and resistance lists. `info` comes from
+    Battle.enemy_info(); None draws nothing. Height is 130, the
+    same band the battle submenus use."""
+    if info is None:
+        return
+    draw_panel(surface, pygame.Rect(x, y, w, 130))
+    draw_text(surface, f"ANALYZE — {info['name']}  Lv.{info['level']}",
+              x + 16, y + 8, GOLD, 20)
+    bar_w = w - 32
+    _draw_bar(surface, x + 16, y + 36, bar_w, 13,
+              _clamp_ratio(info["hp"], info["max_hp"]),
+              HP_BAR_BG, HP_BAR_FILL, "HP",
+              f"{info['hp']}/{info['max_hp']}")
+    _draw_bar(surface, x + 16, y + 55, bar_w, 13,
+              _clamp_ratio(info["mp"], info["max_mp"]),
+              MP_BAR_BG, MP_BAR_FILL, "MP",
+              f"{info['mp']}/{info['max_mp']}")
+    draw_text(surface, f"Weak: {', '.join(info['weak']) or 'None'}",
+              x + 16, y + 76, WHITE, 18)
+    draw_text(surface, f"Resist: {', '.join(info['resist']) or 'None'}",
+              x + 16, y + 97, WHITE, 18)
+    draw_text(surface, "Up/Down switch enemy · ENTER/ESC close",
+              x + 16, y + 114, DIM, 14)
+
+
 # =====================================================================
 # SECTION 3 — demons, skills, affinities, fusion table
 # =====================================================================
@@ -1078,6 +1105,19 @@ class Battle:
     # -- helpers ---------------------------------------------------------
     def living_enemies(self):
         return [e for e in self.enemies if e.is_alive()]
+
+    def enemy_info(self, target_idx=None):
+        """Analysis readout for one enemy (default: the current
+        target): name, level, current/max HP and MP, weaknesses and
+        resistances. Live values, so damage dealt and MP spent so
+        far in the battle show up. None when no enemy is alive."""
+        enemy = self._target(target_idx)
+        if enemy is None:
+            return None
+        return {"name": enemy.name, "level": enemy.level,
+                "hp": enemy.hp, "max_hp": enemy.max_hp,
+                "mp": enemy.mp, "max_mp": enemy.max_mp,
+                "weak": list(enemy.weak), "resist": list(enemy.resist)}
 
     def living_allies(self):
         """Heal targets: the Hero (None) + each living recruited demon."""
@@ -2187,6 +2227,8 @@ Keyboard (explore): W/Up forward, S/Down back, A/Left turn left,
 D/Right turn right, Q/E strafe, M automap, F fusion, F5 save, Esc quit.
 Keyboard (battle): Left/Right choose command, Up/Down choose target,
 Enter confirm, Esc back to menu. Submenus use Up/Down + Enter + Esc.
+ANALYZE opens an enemy scan panel (Up/Down switch enemy, Enter/Esc
+close); it costs no turn and no MP.
 """
 import logging
 import random
@@ -2196,7 +2238,7 @@ import pygame
 
 log = logging.getLogger("smt.game")
 SCREEN_W, SCREEN_H = 960, 540
-BATTLE_MENU = ["FIGHT", "SKILL", "TALK", "ITEM", "FLEE"]
+BATTLE_MENU = ["FIGHT", "SKILL", "TALK", "ITEM", "ANALYZE", "FLEE"]
 DEMON_MENU = ["FIGHT", "SKILL", "DEFEND"]
 TALK_MENU = ["Be friendly", "Offer 20 Macca", "Threaten"]
 
@@ -2272,7 +2314,7 @@ class Game:
         self.log_lines = ["You enter the dungeon. Find the stairs down..."]
         self.battle = None
         self.battle_menu_idx = 0
-        self.submenu = None  # None, 'skill', 'talk', 'item', 'heal', 'use_on'
+        self.submenu = None  # None, 'skill', 'talk', 'item', 'heal', 'use_on', 'analyze'
         self.sub_idx = 0
         self.pending_skill = None  # skill waiting on an ally pick (Dia)
         self.skill_sub_idx = 0  # skill-submenu position to return to from 'heal'
@@ -2510,7 +2552,7 @@ class Game:
                         b.hero_attack(b.target_idx)
                     elif choice == "FLEE":
                         b.hero_flee()
-                    elif choice in ("SKILL", "TALK", "ITEM"):
+                    elif choice in ("SKILL", "TALK", "ITEM", "ANALYZE"):
                         self.submenu = choice.lower()
                         self.sub_idx = 0
                 else:
@@ -2525,6 +2567,17 @@ class Game:
                     # A new actor's turn: start their menu at the top.
                     self.battle_menu_idx = 0
                 self._resolve_battle_end()
+            return
+        if self.submenu == "analyze":
+            # Enemy analysis: a COMP-style scan of the targeted
+            # enemy. Inspection only — no turn, no MP. Up/Down
+            # retargets through living enemies; Enter/Esc closes.
+            if key == pygame.K_UP:
+                b.cycle_target(-1)
+            elif key == pygame.K_DOWN:
+                b.cycle_target(1)
+            elif key in (pygame.K_RETURN, pygame.K_ESCAPE):
+                self.submenu = None
             return
         # submenu open
         if self.submenu == "skill":
@@ -2963,6 +3016,8 @@ class Game:
                     prompt = f"Heal whom with {self.pending_skill}?"
                 elif self.submenu == "use_on":
                     prompt = f"Use {self.pending_item} on whom?"
+                elif self.submenu == "analyze":
+                    prompt = "Enemy analysis"
                 elif actor == "Hero":
                     prompt = "What will you do?"
                 else:
@@ -2977,7 +3032,9 @@ class Game:
                 # log or an open submenu in the band below it.
                 draw_command_row(surface, self._battle_menu(), self.battle_menu_idx,
                                  8, 228, 944, h=30)
-                if self.submenu:
+                if self.submenu == "analyze":
+                    draw_enemy_info(surface, b.enemy_info(), 8, 290, 460)
+                elif self.submenu:
                     if self.submenu == "skill":
                         actor = b.current_actor()
                         options = self.party.skills if actor == "Hero" else self._demon_skill_options(actor)

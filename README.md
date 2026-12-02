@@ -46,8 +46,11 @@ and defeat the **Minotaur** boss on Floor 3 (`B` on the map).
 **Battle — turn order:** Hero first, then each recruited demon in party
 order, then the enemies. You control every actor, like the main character.
 
-- **Hero's turn:** FIGHT · SKILL · TALK · ITEM · FLEE. TALK (negotiation)
-  and FLEE are hero-only; ITEM uses the hero's inventory.
+- **Hero's turn:** FIGHT · SKILL · TALK · ITEM · ANALYZE · FLEE. TALK
+  (negotiation) and FLEE are hero-only; ITEM uses the hero's inventory.
+  ANALYZE scans the targeted enemy — name, level, current HP/MP,
+  weaknesses and resistances — and costs no turn and no MP (Up/Down
+  switches enemy, Enter/Esc closes the panel).
 - **A demon's turn:** FIGHT · SKILL · DEFEND. FIGHT attacks with the
   demon's own attack; SKILL lists that demon's own skills with MP costs
   and spends that demon's MP. Picking Dia opens a "Heal whom?" picker
@@ -56,8 +59,8 @@ order, then the enemies. You control every actor, like the main character.
   (damage taken is halved).
 - **Battle screen:** battles happen right in the dungeon — the raycast
   view stays behind the enemies (frozen while you fight), with a row of
-  boxed command buttons (FIGHT · SKILL · TALK · ITEM · FLEE for the Hero,
-  FIGHT · SKILL · DEFEND for a demon), a "What will you do?" prompt bar,
+  boxed command buttons (FIGHT · SKILL · TALK · ITEM · ANALYZE · FLEE for
+  the Hero, FIGHT · SKILL · DEFEND for a demon), a "What will you do?" prompt bar,
   and a 3×2 party grid across the
   bottom — each member in their own square with red HP and blue MP bars
   (and the numbers), a colour swatch by their name, and EMPTY in the

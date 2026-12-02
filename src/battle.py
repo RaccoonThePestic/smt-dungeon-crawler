@@ -153,6 +153,19 @@ class Battle:
     def living_enemies(self):
         return [e for e in self.enemies if e.is_alive()]
 
+    def enemy_info(self, target_idx=None):
+        """Analysis readout for one enemy (default: the current
+        target): name, level, current/max HP and MP, weaknesses and
+        resistances. Live values, so damage dealt and MP spent so
+        far in the battle show up. None when no enemy is alive."""
+        enemy = self._target(target_idx)
+        if enemy is None:
+            return None
+        return {"name": enemy.name, "level": enemy.level,
+                "hp": enemy.hp, "max_hp": enemy.max_hp,
+                "mp": enemy.mp, "max_mp": enemy.max_mp,
+                "weak": list(enemy.weak), "resist": list(enemy.resist)}
+
     def living_allies(self):
         """Heal targets: the Hero (None) + each living recruited demon."""
         return [None] + [d for d in self.party.demons if d.is_alive()]

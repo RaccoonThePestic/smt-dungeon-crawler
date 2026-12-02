@@ -188,3 +188,30 @@ def draw_log(surface, lines, x=8, y=430, w=780, line_h=22):
     draw_panel(surface, pygame.Rect(x, y, w, height))
     for i, line in enumerate(shown):
         draw_text(surface, line, x + 10, y + 8 + i * line_h, WHITE, 19)
+
+
+def draw_enemy_info(surface, info, x, y, w):
+    """Analysis panel for one enemy: name + level, HP/MP bars with
+    numbers, weakness and resistance lists. `info` comes from
+    Battle.enemy_info(); None draws nothing. Height is 130, the
+    same band the battle submenus use."""
+    if info is None:
+        return
+    draw_panel(surface, pygame.Rect(x, y, w, 130))
+    draw_text(surface, f"ANALYZE — {info['name']}  Lv.{info['level']}",
+              x + 16, y + 8, GOLD, 20)
+    bar_w = w - 32
+    _draw_bar(surface, x + 16, y + 36, bar_w, 13,
+              _clamp_ratio(info["hp"], info["max_hp"]),
+              HP_BAR_BG, HP_BAR_FILL, "HP",
+              f"{info['hp']}/{info['max_hp']}")
+    _draw_bar(surface, x + 16, y + 55, bar_w, 13,
+              _clamp_ratio(info["mp"], info["max_mp"]),
+              MP_BAR_BG, MP_BAR_FILL, "MP",
+              f"{info['mp']}/{info['max_mp']}")
+    draw_text(surface, f"Weak: {', '.join(info['weak']) or 'None'}",
+              x + 16, y + 76, WHITE, 18)
+    draw_text(surface, f"Resist: {', '.join(info['resist']) or 'None'}",
+              x + 16, y + 97, WHITE, 18)
+    draw_text(surface, "Up/Down switch enemy · ENTER/ESC close",
+              x + 16, y + 114, DIM, 14)
