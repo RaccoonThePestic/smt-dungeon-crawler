@@ -108,6 +108,11 @@ class Party:
         b = next((d for d in self.demons if d.name == name_b), None)
         if not a or not b or a is b:
             return None
+        # No duplicates: fusion must not create a second copy of a
+        # species already in the party (the two ingredients being
+        # consumed don't count — they are about to leave).
+        if any(d.name == result_name for d in self.demons if d not in (a, b)):
+            return None
         self.demons = [d for d in self.demons if d not in (a, b)]
         level = max(a.level, b.level) + 1
         result = Demon(result_name, data=data, level=level)

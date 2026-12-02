@@ -934,6 +934,11 @@ class Party:
         b = next((d for d in self.demons if d.name == name_b), None)
         if not a or not b or a is b:
             return None
+        # No duplicates: fusion must not create a second copy of a
+        # species already in the party (the two ingredients being
+        # consumed don't count — they are about to leave).
+        if any(d.name == result_name for d in self.demons if d not in (a, b)):
+            return None
         self.demons = [d for d in self.demons if d not in (a, b)]
         level = max(a.level, b.level) + 1
         result = Demon(result_name, data=data, level=level)
@@ -987,7 +992,8 @@ tests can drive it headlessly:
   - TALK: negotiation.  Each demon has a mood.  Offering Macca (or
     being friendly) raises it; threatening can extort Macca but may
     anger the demon (it attacks harder / refuses).  At mood >= 2 the
-    demon may join if there is room in the party.
+    demon may join if there is room in the party; a species already
+    in the party leaves a gift (healing or Macca) and departs instead.
 """
 import random
 
@@ -1582,6 +1588,8 @@ class Battle:
         friendly: +1 mood. gift: spend 20 Macca, +2 mood.
         threaten: 50% extort Macca (mood -1, may anger), 50% anger.
         At mood >= 2 the demon joins (if room) -> state 'recruited'.
+        A demon whose species is already in the party never joins:
+        it heals the party or gives Macca, then departs instead.
         Hero-only: talking is the Hero's action.
         """
         if self.state != "menu":
@@ -1627,7 +1635,31 @@ class Battle:
             return
 
         if self.mood >= 2:
-            if self.party.recruit(target):
+            if any(d.name == target.name for d in self.party.demons):
+                # No duplicates: a demon whose species already travels
+                # with you will not join. It leaves a parting gift
+                # instead — healing for the whole party, or Macca —
+                # then departs, exactly like the party-full case.
+                # (Checked before recruit, so a duplicate gets the
+                # gift even when the party is also full.)
+                if self.rng.random() < 0.5:
+                    self._heal_event(target.name, None, 30)
+                    for ally in self.party.demons:
+                        if ally.is_alive():
+                            self._heal_event(target.name, ally, 30)
+                    self.log.append(f"{target.name} already travels with you! It heals your party and departs.")
+                else:
+                    gained = 30 + self.rng.randrange(31)
+                    self.party.macca += gained
+                    self.log.append(f"{target.name} already travels with you! It gives you {gained} Macca and departs.")
+                self.enemies = [e for e in self.enemies if e is not target]
+                if not self.living_enemies():
+                    self.state = "recruited"
+                else:
+                    self.state = "menu"
+                    self.actor_idx = 0
+                self.mood = 0
+            elif self.party.recruit(target):
                 self.enemies = [e for e in self.enemies if e is not target]
                 self.log.append(f"{target.name} joined your party!")
                 if not self.living_enemies():
@@ -2679,6 +2711,18 @@ class Game:
             else:
                 self.fusion_selected.append(name)
             if len(self.fusion_selected) == 2:
+                # No duplicates: fusion must not create a second copy
+                # of a species already in the party (Party.fuse also
+                # guards this; checking here lets us say why).
+                result_name = FUSION_TABLE.get(frozenset(self.fusion_selected))
+                if result_name and any(
+                        d.name == result_name
+                        and d.name not in self.fusion_selected
+                        for d in self.party.demons):
+                    self.log_lines.append(f"You already have a {result_name}.")
+                    self.fusion_selected = []
+                    self.state = "explore"
+                    return
                 result = self.party.fuse(*self.fusion_selected, data=self.demon_defs)
                 if result:
                     self.log_lines.append(f"Fusion! {self.fusion_selected[0]} + {self.fusion_selected[1]} = {result.name}!")

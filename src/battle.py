@@ -17,7 +17,8 @@ tests can drive it headlessly:
   - TALK: negotiation (hero only).  Each demon has a mood.  Offering
     Macca (or being friendly) raises it; threatening can extort Macca
     but may anger the demon.  At mood >= 2 the demon may join if
-    there is room in the party.
+    there is room in the party; a species already in the party
+    leaves a gift (healing or Macca) and departs instead.
 """
 from __future__ import annotations
 import random
@@ -614,6 +615,8 @@ class Battle:
         friendly: +1 mood. gift: spend 20 Macca, +2 mood.
         threaten: 50% extort Macca (mood -1, may anger), 50% anger.
         At mood >= 2 the demon joins (if room) -> state 'recruited'.
+        A demon whose species is already in the party never joins:
+        it heals the party or gives Macca, then departs instead.
         Hero-only: talking is the Hero's action.
         """
         if self.state != "menu":
@@ -659,7 +662,31 @@ class Battle:
             return
 
         if self.mood >= 2:
-            if self.party.recruit(target):
+            if any(d.name == target.name for d in self.party.demons):
+                # No duplicates: a demon whose species already travels
+                # with you will not join. It leaves a parting gift
+                # instead — healing for the whole party, or Macca —
+                # then departs, exactly like the party-full case.
+                # (Checked before recruit, so a duplicate gets the
+                # gift even when the party is also full.)
+                if self.rng.random() < 0.5:
+                    self._heal_event(target.name, None, 30)
+                    for ally in self.party.demons:
+                        if ally.is_alive():
+                            self._heal_event(target.name, ally, 30)
+                    self.log.append(f"{target.name} already travels with you! It heals your party and departs.")
+                else:
+                    gained = 30 + self.rng.randrange(31)
+                    self.party.macca += gained
+                    self.log.append(f"{target.name} already travels with you! It gives you {gained} Macca and departs.")
+                self.enemies = [e for e in self.enemies if e is not target]
+                if not self.living_enemies():
+                    self.state = "recruited"
+                else:
+                    self.state = "menu"
+                    self.actor_idx = 0
+                self.mood = 0
+            elif self.party.recruit(target):
                 self.enemies = [e for e in self.enemies if e is not target]
                 self.log.append(f"{target.name} joined your party!")
                 if not self.living_enemies():

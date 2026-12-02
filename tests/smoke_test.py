@@ -127,6 +127,94 @@ class SmokeTest(unittest.TestCase):
         self.assertEqual(result.name, "Pyro Jack")
         self.assertEqual(len(party.demons), 1)
 
+    def test_talk_duplicate_heals_party_and_leaves(self):
+        # No duplicates: negotiating with a species already in the
+        # party never recruits a second copy. Seed 1 rolls the
+        # heal gift: Hero and demons +30 HP (capped), demon departs,
+        # the other enemy keeps the battle going.
+        party = Party()
+        party.macca = 500
+        pixie = Demon("Pixie")
+        party.recruit(pixie)
+        party.hp = 10
+        pixie.hp = 5
+        battle = Battle(party, [Demon("Pixie"), Demon("Slime")],
+                        rng=random.Random(1))
+        battle.talk("gift")   # +2 mood, duplicate -> gift instead
+        self.assertEqual(len(party.demons), 1)
+        self.assertIs(party.demons[0], pixie)
+        self.assertEqual(party.hp, 40)
+        self.assertEqual(pixie.hp, pixie.max_hp)   # 5 + 30, capped
+        self.assertEqual([e.name for e in battle.living_enemies()], ["Slime"])
+        self.assertEqual(battle.state, "menu")
+        self.assertEqual(battle.mood, 0)
+        heals = [e for e in battle.drain_events() if e["kind"] == "heal"]
+        self.assertEqual(len(heals), 2)   # Hero + Pixie
+        self.assertIn("already travels with you", battle.log[-1])
+
+    def test_talk_duplicate_gives_macca_and_leaves(self):
+        # Seed 0 rolls the money gift: 30-60 Macca, no recruit, and
+        # as the only enemy its departure ends the battle.
+        party = Party()
+        party.macca = 500
+        party.recruit(Demon("Pixie"))
+        battle = Battle(party, [Demon("Pixie")], rng=random.Random(0))
+        battle.talk("gift")
+        check = random.Random(0)
+        check.random()   # the 50/50 heal-or-money roll
+        expected_gift = 30 + check.randrange(31)
+        self.assertEqual(party.macca, 500 - 20 + expected_gift)
+        self.assertEqual(len(party.demons), 1)
+        self.assertEqual(battle.living_enemies(), [])
+        self.assertEqual(battle.state, "recruited")
+        self.assertEqual(battle.mood, 0)
+        self.assertIn("already travels with you", battle.log[-1])
+
+    def test_talk_duplicate_only_enemy_ends_battle(self):
+        # Duplicate reached via two friendly chats (mood 1 + 1):
+        # heal gift (seed 1) still applies and the battle ends.
+        party = Party()
+        party.recruit(Demon("Pixie"))
+        party.hp = 20
+        battle = Battle(party, [Demon("Pixie")], rng=random.Random(1))
+        battle.talk("friendly")
+        self.assertEqual(battle.state, "menu")   # mood 1/2, still talking
+        battle.talk("friendly")
+        self.assertEqual(battle.state, "recruited")
+        self.assertEqual(len(party.demons), 1)
+        self.assertEqual(party.hp, 50)
+        self.assertEqual(battle.mood, 0)
+
+    def test_fusion_cannot_duplicate_existing_species(self):
+        # Pixie + Jack Frost would make Pyro Jack, but one is
+        # already in the party: blocked, both ingredients stay.
+        party = Party()
+        party.recruit(Demon("Pixie"))
+        party.recruit(Demon("Jack Frost"))
+        party.recruit(Demon("Pyro Jack"))
+        result = party.fuse("Pixie", "Jack Frost")
+        self.assertIsNone(result)
+        self.assertEqual([d.name for d in party.demons],
+                         ["Pixie", "Jack Frost", "Pyro Jack"])
+
+    def test_fusion_ui_blocks_duplicate_with_message(self):
+        # The fusion screen says why and closes like other fusion
+        # failures, keeping both ingredients.
+        game = Game(rng=random.Random(1))
+        game.handle_key(pygame.K_RETURN)   # leave title
+        game.party.recruit(Demon("Pixie"))
+        game.party.recruit(Demon("Jack Frost"))
+        game.party.recruit(Demon("Pyro Jack"))
+        game.handle_key(pygame.K_f)
+        self.assertEqual(game.state, "fusion")
+        game.handle_key(pygame.K_RETURN)   # select Pixie
+        game.handle_key(pygame.K_DOWN)     # to Jack Frost
+        game.handle_key(pygame.K_RETURN)   # select Jack Frost -> blocked
+        self.assertIn("You already have a Pyro Jack.", game.log_lines)
+        self.assertEqual(game.state, "explore")
+        self.assertEqual([d.name for d in game.party.demons],
+                         ["Pixie", "Jack Frost", "Pyro Jack"])
+
     def _battle_with_allies(self):
         party = Party()
         party.attack = 30

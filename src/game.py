@@ -18,7 +18,7 @@ import pygame
 from .assets import AssetManager
 from .audio import AudioManager
 from .battle import Battle, roll_encounter, skill_needs_ally_target
-from .demon import Demon, SKILLS, merged_demon_defs
+from .demon import Demon, FUSION_TABLE, SKILLS, merged_demon_defs
 from .map import FloorMap
 from .party import ITEMS, Party
 from .player import Player
@@ -458,6 +458,18 @@ class Game:
             else:
                 self.fusion_selected.append(name)
             if len(self.fusion_selected) == 2:
+                # No duplicates: fusion must not create a second copy
+                # of a species already in the party (Party.fuse also
+                # guards this; checking here lets us say why).
+                result_name = FUSION_TABLE.get(frozenset(self.fusion_selected))
+                if result_name and any(
+                        d.name == result_name
+                        and d.name not in self.fusion_selected
+                        for d in self.party.demons):
+                    self.log_lines.append(f"You already have a {result_name}.")
+                    self.fusion_selected = []
+                    self.state = "explore"
+                    return
                 result = self.party.fuse(*self.fusion_selected, data=self.demon_defs)
                 if result:
                     self.log_lines.append(f"Fusion! {self.fusion_selected[0]} + {self.fusion_selected[1]} = {result.name}!")
