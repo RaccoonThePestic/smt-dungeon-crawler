@@ -29,8 +29,10 @@ from src.assets import AssetManager  # noqa: E402
 from src.battle import Battle, roll_encounter  # noqa: E402
 from src.demon import Demon, merged_demon_defs  # noqa: E402
 from src.game import Game  # noqa: E402
-from src.map import BUILTIN_CHESTS, FloorMap  # noqa: E402
+from src.map import BUILTIN_CHESTS, BUILTIN_MAPS, FloorMap  # noqa: E402
 from src.party import ITEMS, POINTS_PER_LEVEL, STAT_POINT_GAINS, Party  # noqa: E402
+from src.player import Player  # noqa: E402
+from src.raycaster import FLOOR_PALETTES, Raycaster, floor_palette  # noqa: E402
 
 
 class SmokeTest(unittest.TestCase):
@@ -2026,6 +2028,95 @@ class SmokeTest(unittest.TestCase):
         game.start_boss_battle()
         game.update(INTRO_DURATION * 0.4)
         game.render(pygame.Surface((960, 540)))
+
+    def test_floor_palettes_distinct(self):
+        # Three palettes, pairwise distinct wall tints and floor
+        # colours; extra custom floors cycle instead of crashing.
+        self.assertEqual(len(FLOOR_PALETTES), 3)
+        self.assertEqual(len({p["wall_tint"] for p in FLOOR_PALETTES}), 3)
+        self.assertEqual(len({p["floor"] for p in FLOOR_PALETTES}), 3)
+        self.assertEqual(len({p["ceiling"] for p in FLOOR_PALETTES}), 3)
+        self.assertEqual(floor_palette(3), FLOOR_PALETTES[0])
+        self.assertEqual(floor_palette(4), FLOOR_PALETTES[1])
+        # Floor 1 keeps the original look.
+        self.assertEqual(FLOOR_PALETTES[0]["wall_tint"], (255, 255, 255))
+        self.assertEqual(FLOOR_PALETTES[0]["ceiling"], (18, 12, 28))
+        self.assertEqual(FLOOR_PALETTES[0]["floor"], (38, 28, 22))
+
+    def test_tinted_wall_textures_per_floor(self):
+        assets = AssetManager().load_all()
+        base = assets.wall_texture()
+        tinted = [assets.wall_texture_for_floor(i) for i in range(3)]
+        # Neutral tint returns the base texture itself; the others are
+        # precomputed copies, cached across calls.
+        self.assertIs(tinted[0], base)
+        self.assertIs(assets.wall_texture_for_floor(1), tinted[1])
+        # A non-black pixel of the base texture takes each floor's tint.
+        px = next((x, y) for y in range(64) for x in range(64)
+                  if base.get_at((x, y))[:3] != (0, 0, 0))
+        colours = [t.get_at(px)[:3] for t in tinted]
+        self.assertEqual(len(set(colours)), 3)
+        # The base texture itself is untouched by tinting.
+        self.assertEqual(base.get_at(px)[:3], colours[0])
+
+    def test_floor_palette_changes_render(self):
+        # Same map, same viewpoint, three floor indices: ceiling and
+        # floor bands take the palette colours exactly, and the wall
+        # band's average colour differs on every floor.
+        assets = AssetManager().load_all()
+        ray = Raycaster(assets)
+        grid = BUILTIN_MAPS[0]
+        renders = []
+        for idx in range(3):
+            fmap = FloorMap(grid, floor_index=idx)
+            surf = pygame.Surface((320, 200))
+            ray.render(surf, fmap, Player(1, 1, direction=1))
+            renders.append(surf)
+            self.assertEqual(surf.get_at((160, 5))[:3],
+                             FLOOR_PALETTES[idx]["ceiling"])
+            self.assertEqual(surf.get_at((160, 195))[:3],
+                             FLOOR_PALETTES[idx]["floor"])
+
+        def wall_avg(surf):
+            vals = [surf.get_at((x, y))[:3]
+                    for x in range(140, 181, 4) for y in range(80, 121, 4)]
+            return tuple(sum(c[i] for c in vals) / len(vals) for i in range(3))
+
+        avgs = [wall_avg(s) for s in renders]
+        self.assertNotEqual(avgs[0], avgs[1])
+        self.assertNotEqual(avgs[0], avgs[2])
+        self.assertNotEqual(avgs[1], avgs[2])
+        # A custom floor beyond the palette list cycles (floor 4 == 1).
+        fmap = FloorMap(grid, floor_index=3)
+        surf = pygame.Surface((320, 200))
+        ray.render(surf, fmap, Player(1, 1, direction=1))
+        self.assertEqual(surf.get_at((160, 5))[:3],
+                         FLOOR_PALETTES[0]["ceiling"])
+
+    def test_all_floors_render_with_palettes(self):
+        # Explore, automap and battle renders on every floor; the
+        # battle view inherits the floor palette (ceiling pixel), and
+        # automap wall tiles use the palette's map_wall colour.
+        surf = pygame.Surface((960, 540))
+        for idx in range(3):
+            game = Game(rng=random.Random(1))
+            game.handle_key(pygame.K_RETURN)
+            game.floor_index = idx
+            game.floor_map = game._load_floor(idx)
+            game.player.set_start(game.floor_map)
+            game.floor_map.mark_visited(*game.floor_map.start)
+            game.render(surf)  # explore
+            game.show_map = True
+            game.render(surf)  # automap open
+            game.show_map = False
+            # Automap tile (0,1) is a wall next to the start, revealed.
+            self.assertEqual(surf.get_at((634, 66))[:3],
+                             FLOOR_PALETTES[idx]["map_wall"])
+            game.start_battle(enemies=[Demon("Slime")])
+            game.update(1.0)  # run out the encounter intro
+            game.render(surf)  # battle: dungeon behind the enemy
+            self.assertEqual(surf.get_at((480, 5))[:3],
+                             FLOOR_PALETTES[idx]["ceiling"])
 
 
 if __name__ == "__main__":

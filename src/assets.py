@@ -43,6 +43,8 @@ import os
 import re
 import random
 
+from .raycaster import FLOOR_PALETTES
+
 log = logging.getLogger("smt.assets")
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg"}
@@ -106,6 +108,7 @@ class AssetManager:
         self.demon_defs = {}      # raw JSON dict
         self.map_defs = {}        # floor_index (0-based) -> dict
         self._pygame = None
+        self._tinted_wall_cache = {}  # (texture name, palette idx) -> Surface
 
     # -- helpers ---------------------------------------------------------
     def warn(self, msg):
@@ -255,6 +258,11 @@ class AssetManager:
                 self.map_defs[i - 1] = data
         if not self.wall_textures:
             self.wall_textures["stone"] = self.placeholder_surface((64, 64), "stone")
+        # Precompute the per-floor tinted wall textures (one copy per
+        # texture per palette) so rendering never tints per column.
+        for _name in list(self.wall_textures):
+            for _idx in range(len(FLOOR_PALETTES)):
+                self.wall_texture_for_floor(_idx, _name)
         return self
 
     def _load_json(self, rel, required=True):
@@ -276,6 +284,31 @@ class AssetManager:
     # -- lookups ---------------------------------------------------------
     def wall_texture(self, name="stone"):
         return self.wall_textures.get(name) or next(iter(self.wall_textures.values()))
+
+    def wall_texture_for_floor(self, floor_index, name="stone"):
+        """Wall texture tinted for a floor's palette (cached).
+
+        The palette tint (FLOOR_PALETTES in raycaster.py) is
+        multiplied into a copy of the base texture once — precomputed
+        for every texture/palette in load_all, built lazily here if
+        needed — so render() never pays a per-column tint cost. A
+        neutral tint returns the base texture itself. Shipped,
+        procedural and user-supplied textures all go through the
+        same path, so floors stay distinct whatever art is loaded.
+        """
+        pal_idx = floor_index % len(FLOOR_PALETTES)
+        key = (name, pal_idx)
+        if key not in self._tinted_wall_cache:
+            base = self.wall_texture(name)
+            tint = FLOOR_PALETTES[pal_idx]["wall_tint"]
+            if base is None or tint == (255, 255, 255):
+                self._tinted_wall_cache[key] = base
+            else:
+                import pygame
+                tinted = base.copy()
+                tinted.fill(tint + (255,), special_flags=pygame.BLEND_MULT)
+                self._tinted_wall_cache[key] = tinted
+        return self._tinted_wall_cache[key]
 
     def demon_sprite(self, demon):
         """Surface for a demon, or a placeholder if it has no art.

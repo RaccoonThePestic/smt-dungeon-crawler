@@ -3,6 +3,7 @@ from __future__ import annotations
 import pygame
 
 from .party import STAT_POINT_GAINS, STAT_POINT_LABELS, STAT_POINT_ORDER
+from .raycaster import floor_palette
 
 WHITE = (235, 235, 245)
 CYAN = (120, 220, 255)
@@ -163,6 +164,7 @@ def draw_automap(surface, floor_map, player, x=560, y=8, cell=14):
     w, h = floor_map.w * cell + 16, floor_map.h * cell + 16
     draw_panel(surface, pygame.Rect(x, y, w, h + 22))
     draw_text(surface, "AUTOMAP  (M to close)", x + 8, y + 4, CYAN, 16)
+    map_wall = floor_palette(floor_map.floor_index)["map_wall"]
     for ty in range(floor_map.h):
         for tx in range(floor_map.w):
             # Fog of war: only tiles the player has stepped on (or
@@ -171,7 +173,7 @@ def draw_automap(surface, floor_map, player, x=560, y=8, cell=14):
                 continue
             tile = floor_map.tile_at(tx, ty)
             if tile == "#":
-                color = (70, 60, 110)
+                color = map_wall
             elif tile == "D":
                 color = GOLD
             elif tile == "B":

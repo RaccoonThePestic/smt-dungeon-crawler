@@ -315,6 +315,7 @@ def draw_automap(surface, floor_map, player, x=560, y=8, cell=14):
     w, h = floor_map.w * cell + 16, floor_map.h * cell + 16
     draw_panel(surface, pygame.Rect(x, y, w, h + 22))
     draw_text(surface, "AUTOMAP  (M to close)", x + 8, y + 4, CYAN, 16)
+    map_wall = floor_palette(floor_map.floor_index)["map_wall"]
     for ty in range(floor_map.h):
         for tx in range(floor_map.w):
             # Fog of war: only tiles the player has stepped on (or
@@ -323,7 +324,7 @@ def draw_automap(surface, floor_map, player, x=560, y=8, cell=14):
                 continue
             tile = floor_map.tile_at(tx, ty)
             if tile == "#":
-                color = (70, 60, 110)
+                color = map_wall
             elif tile == "D":
                 color = GOLD
             elif tile == "B":
@@ -1804,6 +1805,28 @@ MARKER_SIZES = {
     "stairs_up": (0.70, 0.80),
 }
 
+# Per-floor colour palettes: every floor gets its own wall tint and
+# floor/ceiling colours, so descending feels like going somewhere
+# new. The wall tint is multiplied into the wall texture once at
+# load (AssetManager.wall_texture_for_floor); "floor"/"ceiling" are
+# the flat bands render() fills; "map_wall" is the automap colour
+# for revealed wall tiles, matched to the floor's look. Floor 1
+# keeps the original look (neutral tint, original band colours).
+# Extra custom floors cycle palettes with modulo (floor_palette()).
+FLOOR_PALETTES = [
+    {"wall_tint": (255, 255, 255), "floor": (38, 28, 22),
+     "ceiling": (18, 12, 28), "map_wall": (70, 60, 110)},   # Floor 1: cool grey-violet stone
+    {"wall_tint": (255, 190, 135), "floor": (58, 38, 20),
+     "ceiling": (28, 17, 10), "map_wall": (150, 95, 55)},    # Floor 2: warm amber / rust
+    {"wall_tint": (195, 170, 255), "floor": (36, 24, 48),
+     "ceiling": (12, 9, 24), "map_wall": (100, 80, 160)},    # Floor 3: cold violet
+]
+
+
+def floor_palette(floor_index):
+    """Palette dict for a floor index, cycling if beyond the list."""
+    return FLOOR_PALETTES[floor_index % len(FLOOR_PALETTES)]
+
 
 def marker_tiles(floor_map):
     """Special tiles that get a billboard marker: (kind, x, y) list.
@@ -1925,9 +1948,10 @@ class Raycaster:
         """Draw the 3D view onto `surface` (a pygame Surface)."""
         import pygame
         w, h = surface.get_size()
-        # Ceiling / floor
-        surface.fill((18, 12, 28), (0, 0, w, h // 2))
-        surface.fill((38, 28, 22), (0, h // 2, w, h - h // 2))
+        pal = floor_palette(floor_map.floor_index)
+        # Ceiling / floor (flat bands in the floor's palette colours)
+        surface.fill(pal["ceiling"], (0, 0, w, h // 2))
+        surface.fill(pal["floor"], (0, h // 2, w, h - h // 2))
         # Render from the player's *view* angle/position, which sweep
         # smoothly during a turn/step. Fall back to the logical
         # facing/tile for players without view state.
@@ -1937,7 +1961,7 @@ class Raycaster:
         py = getattr(player, "view_y", player.y + 0.5)
         # One ray per 2 screen pixels is fast enough and looks smooth.
         step = 2
-        tex = self.assets.wall_texture() if self.assets else None
+        tex = self.assets.wall_texture_for_floor(floor_map.floor_index) if self.assets else None
         self.zbuffer = []
         for screen_x in range(0, w, step):
             # -FOV/2 .. +FOV/2 across the screen
@@ -1970,7 +1994,10 @@ class Raycaster:
                     continue
                 except Exception:
                     pass  # fall through to flat shading
-            color = (int(120 * shade), int(90 * shade), int(150 * shade))
+            tint = pal["wall_tint"]
+            color = (int(120 * shade * tint[0] / 255),
+                     int(90 * shade * tint[1] / 255),
+                     int(150 * shade * tint[2] / 255))
             pygame.draw.line(surface, color, (screen_x, y0), (screen_x, y1), step)
 
 
@@ -2084,6 +2111,7 @@ class AssetManager:
         self.demon_defs = {}      # raw JSON dict
         self.map_defs = {}        # floor_index (0-based) -> dict
         self._pygame = None
+        self._tinted_wall_cache = {}  # (texture name, palette idx) -> Surface
 
     # -- helpers ---------------------------------------------------------
     def warn(self, msg):
@@ -2243,6 +2271,11 @@ class AssetManager:
                 self.map_defs[i - 1] = copy.deepcopy(EMBEDDED_MAPS[i - 1])
         if not self.wall_textures:
             self.wall_textures["stone"] = self.placeholder_surface((64, 64), "stone")
+        # Precompute the per-floor tinted wall textures (one copy per
+        # texture per palette) so rendering never tints per column.
+        for _name in list(self.wall_textures):
+            for _idx in range(len(FLOOR_PALETTES)):
+                self.wall_texture_for_floor(_idx, _name)
         return self
 
     def _load_json(self, rel, required=True):
@@ -2264,6 +2297,31 @@ class AssetManager:
     # -- lookups ---------------------------------------------------------
     def wall_texture(self, name="stone"):
         return self.wall_textures.get(name) or next(iter(self.wall_textures.values()))
+
+    def wall_texture_for_floor(self, floor_index, name="stone"):
+        """Wall texture tinted for a floor's palette (cached).
+
+        The palette tint (FLOOR_PALETTES in raycaster.py) is
+        multiplied into a copy of the base texture once — precomputed
+        for every texture/palette in load_all, built lazily here if
+        needed — so render() never pays a per-column tint cost. A
+        neutral tint returns the base texture itself. Shipped,
+        procedural and user-supplied textures all go through the
+        same path, so floors stay distinct whatever art is loaded.
+        """
+        pal_idx = floor_index % len(FLOOR_PALETTES)
+        key = (name, pal_idx)
+        if key not in self._tinted_wall_cache:
+            base = self.wall_texture(name)
+            tint = FLOOR_PALETTES[pal_idx]["wall_tint"]
+            if base is None or tint == (255, 255, 255):
+                self._tinted_wall_cache[key] = base
+            else:
+                import pygame
+                tinted = base.copy()
+                tinted.fill(tint + (255,), special_flags=pygame.BLEND_MULT)
+                self._tinted_wall_cache[key] = tinted
+        return self._tinted_wall_cache[key]
 
     def demon_sprite(self, demon):
         """Surface for a demon, or a placeholder if it has no art.
