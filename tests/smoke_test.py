@@ -2118,6 +2118,119 @@ class SmokeTest(unittest.TestCase):
             self.assertEqual(surf.get_at((480, 5))[:3],
                              FLOOR_PALETTES[idx]["ceiling"])
 
+    def test_ally_info_hero_and_demon(self):
+        # ally_info mirrors Battle.enemy_info for allies: idx 0 is
+        # the Hero, 1+ are recruited demons in party order (the
+        # living_allies / ally_idx convention). Values are live.
+        party = Party()
+        party.gain_exp(30)  # Lv2, 10 EXP into the level
+        party.hp = 41
+        party.mp = 9
+        hero = party.ally_info(0)
+        self.assertEqual(hero["name"], "Hero")
+        self.assertEqual(hero["level"], 2)
+        self.assertEqual(hero["exp"], 10)
+        self.assertEqual(hero["exp_next"], 20 * 2 * 2)
+        self.assertEqual((hero["hp"], hero["max_hp"]), (41, party.max_hp))
+        self.assertEqual((hero["mp"], hero["max_mp"]), (9, party.max_mp))
+        self.assertEqual(hero["attack"], party.attack)
+        self.assertEqual(hero["defense"], party.defense)
+        self.assertEqual(hero["skills"], ["Agi", "Dia"])
+        self.assertEqual(hero["weak"], [])
+        self.assertEqual(hero["resist"], [])
+        self.assertEqual(party.ally_count(), 1)
+        self.assertIsNone(party.ally_info(1))
+        self.assertIsNone(party.ally_info(-1))
+        # A recruited demon: stats, affinities, usable skills only
+        # (Kodama's raw list is ["Attack", "Dia"]; the plain Attack
+        # placeholder is filtered out like demon_skill_options).
+        kodama = Demon("Kodama")
+        kodama.take_damage(12)
+        kodama.mp = 3
+        party.recruit(kodama)
+        self.assertEqual(party.ally_count(), 2)
+        info = party.ally_info(1)
+        self.assertEqual(info["name"], "Kodama")
+        self.assertEqual(info["level"], kodama.level)
+        self.assertEqual(info["hp"], kodama.max_hp - 12)  # live HP
+        self.assertEqual(info["mp"], 3)                   # live MP
+        self.assertEqual(info["attack"], kodama.attack)
+        self.assertEqual(info["defense"], kodama.defense)
+        self.assertEqual(info["skills"], ["Dia"])
+        self.assertEqual(info["weak"], ["fire"])
+        self.assertEqual(info["resist"], ["ice"])
+        self.assertNotIn("exp", info)  # demons don't gain EXP
+
+    def test_status_screen_open_close_and_cycle(self):
+        game = Game(rng=random.Random(1))
+        # Tab does nothing on the title screen.
+        game.handle_key(pygame.K_TAB)
+        self.assertEqual(game.state, "title")
+        game.handle_key(pygame.K_RETURN)
+        self.assertEqual(game.state, "explore")
+        # Hero only: Tab opens, Up/Down wrap on the single entry,
+        # Esc closes back to explore.
+        game.handle_key(pygame.K_TAB)
+        self.assertEqual(game.state, "status")
+        self.assertEqual(game.status_idx, 0)
+        game.handle_key(pygame.K_DOWN)
+        self.assertEqual(game.status_idx, 0)
+        game.handle_key(pygame.K_ESCAPE)
+        self.assertEqual(game.state, "explore")
+        # With demons: selection cycles Hero -> demons -> wrap.
+        game.party.recruit(Demon("Pixie"))
+        game.party.recruit(Demon("Jack Frost"))
+        game.handle_key(pygame.K_TAB)
+        self.assertEqual(game.state, "status")
+        game.handle_key(pygame.K_DOWN)
+        self.assertEqual(game.status_idx, 1)
+        game.handle_key(pygame.K_DOWN)
+        self.assertEqual(game.status_idx, 2)
+        game.handle_key(pygame.K_DOWN)
+        self.assertEqual(game.status_idx, 0)  # wraps
+        game.handle_key(pygame.K_UP)
+        self.assertEqual(game.status_idx, 2)  # wraps the other way
+        # Tab also closes.
+        game.handle_key(pygame.K_TAB)
+        self.assertEqual(game.state, "explore")
+
+    def test_status_screen_renders(self):
+        game = Game(rng=random.Random(1))
+        game.handle_key(pygame.K_RETURN)
+        surface = pygame.Surface((960, 540))
+        # No demons recruited: list is just the Hero.
+        game.handle_key(pygame.K_TAB)
+        game.render(surface)  # must not raise
+        # Panel background pixel (inside the panel, clear of text).
+        self.assertEqual(surface.get_at((70, 100))[:3], (16, 14, 32))
+        game.handle_key(pygame.K_ESCAPE)
+        # Full party: every selection renders, incl. the detail
+        # panel's longest skill list (Hero with all five skills).
+        for name in ("Pixie", "Kodama", "Angel", "High Pixie"):
+            game.party.recruit(Demon(name))
+        game.party.gain_exp(5000)
+        game.party.pending_points = 0
+        game.handle_key(pygame.K_TAB)
+        for _ in range(game.party.ally_count()):
+            game.render(surface)
+            game.handle_key(pygame.K_DOWN)
+        self.assertEqual(game.status_idx, 0)
+
+    def test_status_tab_in_battle_does_nothing(self):
+        # The status screen is explore-only: Tab mid-battle must not
+        # open it or disturb the battle (menu, log, actor).
+        game = Game(rng=random.Random(1))
+        game.handle_key(pygame.K_RETURN)
+        game.party.recruit(Demon("Pixie"))
+        game.start_battle(enemies=[Demon("Slime")])
+        game.update(1.0)  # run out the encounter intro
+        log_len = len(game.battle.log)
+        game.handle_key(pygame.K_TAB)
+        self.assertEqual(game.state, "battle")
+        self.assertEqual(game.battle_menu_idx, 0)
+        self.assertEqual(len(game.battle.log), log_len)
+        self.assertEqual(game.battle.current_actor(), "Hero")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

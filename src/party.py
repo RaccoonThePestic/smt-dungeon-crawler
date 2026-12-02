@@ -1,6 +1,6 @@
 """Party: the hero + recruited demons, EXP, Macca, items, fusion."""
 from __future__ import annotations
-from .demon import Demon, FUSION_TABLE
+from .demon import Demon, FUSION_TABLE, SKILLS
 
 ITEMS = {
     "Medicine":   {"heal": 40, "desc": "Restores 40 HP to one ally"},
@@ -93,6 +93,42 @@ class Party:
             setattr(self, stat, getattr(self, stat) + gain)
         self.pending_points -= 1
         return True
+
+    def ally_count(self):
+        """Number of allies the status screen lists: the Hero plus
+        each living recruited demon (dead demons are removed from
+        the party when they fall in battle, so this is every demon)."""
+        return 1 + len([d for d in self.demons if d.is_alive()])
+
+    def ally_info(self, idx):
+        """Status readout for one ally: idx 0 = Hero, 1+ = recruited
+        demons in party order — the same convention as
+        Battle.living_allies / ally_idx. Live values, so damage
+        taken and MP spent show up. Skills are the usable ones
+        (the plain 'Attack' placeholder is filtered out, exactly
+        like Battle.demon_skill_options). The Hero has no elemental
+        affinities. None when idx is out of range."""
+        if idx == 0:
+            return {"name": self.hero_name, "level": self.level,
+                    "exp": self.exp, "exp_next": exp_for_level(self.level),
+                    "hp": self.hp, "max_hp": self.max_hp,
+                    "mp": self.mp, "max_mp": self.max_mp,
+                    "attack": self.attack, "defense": self.defense,
+                    "skills": [s for s in self.skills if s in SKILLS],
+                    "weak": [], "resist": [],
+                    "color": (255, 210, 90)}  # matches ui.GOLD
+        demons = [d for d in self.demons if d.is_alive()]
+        if not 1 <= idx <= len(demons):
+            return None
+        demon = demons[idx - 1]
+        return {"name": demon.name, "level": demon.level,
+                "hp": demon.hp, "max_hp": demon.max_hp,
+                "mp": demon.mp, "max_mp": demon.max_mp,
+                "attack": demon.attack, "defense": demon.defense,
+                "skills": [s for s in demon.skills
+                           if s != "Attack" and s in SKILLS],
+                "weak": list(demon.weak), "resist": list(demon.resist),
+                "color": tuple(demon.color)}
 
     def add_item(self, name, count=1):
         if name.startswith("Macca"):

@@ -35,6 +35,7 @@ Tested with Python 3.12 and pygame 2.6.1.
 | Q / E | Strafe left / right |
 | M | Toggle automap |
 | F | Demon fusion (needs 2+ demons) |
+| Tab | Ally status screen (stats, skills, affinities) |
 | F5 / F9 | Save / load (`save.json`) |
 | Enter / Space | Confirm |
 | Esc | Back / quit (in exploration) |

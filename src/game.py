@@ -2,7 +2,8 @@
 
 States are strings so tests can inspect `game.state` without pygame.
 Keyboard (explore): W/Up forward, S/Down back, A/Left turn left,
-D/Right turn right, Q/E strafe, M automap, F fusion, F5 save, Esc quit.
+D/Right turn right, Q/E strafe, M automap, F fusion, Tab ally status,
+F5 save, Esc quit.
 Keyboard (battle): Left/Right choose command, Up/Down choose target,
 Enter confirm, Esc back to menu. Submenus use Up/Down + Enter + Esc.
 ANALYZE opens an enemy scan panel (Up/Down switch enemy, Enter/Esc
@@ -25,7 +26,7 @@ from .player import Player
 from .raycaster import Raycaster, visible_markers
 from .ui import (draw_automap, draw_command_row, draw_enemy_info, draw_levelup,
                  draw_log, draw_menu, draw_panel, draw_party_grid, draw_status,
-                 draw_text, party_grid_slot_rect,
+                 draw_status_screen, draw_text, party_grid_slot_rect,
                  CYAN, DIM, GOLD, GREEN, RED, WHITE)
 
 log = logging.getLogger("smt.game")
@@ -165,7 +166,7 @@ class Game:
         self.player = Player()
         self.player.set_start(self.floor_map)
         self.floor_map.mark_visited(*self.player.pos)
-        self.state = "title"  # title, explore, battle, fusion, levelup, win, gameover
+        self.state = "title"  # title, explore, battle, fusion, levelup, status, win, gameover
         self.show_map = False
         self.log_lines = ["You enter the dungeon. Find the stairs down..."]
         self.battle = None
@@ -179,6 +180,7 @@ class Game:
         self.fusion_idx = 0
         self.fusion_selected = []
         self.levelup_idx = 0  # selected stat on the level-up screen
+        self.status_idx = 0  # selected ally on the status screen
         self.screen = None
         self.clock = None
         self.fx = []  # active battle animation effects (see _spawn_fx)
@@ -337,6 +339,9 @@ class Game:
         if self.state == "levelup":
             self._handle_levelup_key(key)
             return
+        if self.state == "status":
+            self._handle_status_key(key)
+            return
         if self.state == "battle":
             self._handle_battle_key(key)
             return
@@ -356,6 +361,10 @@ class Game:
             moved = self.player.strafe_right(self.floor_map)
         elif key == pygame.K_m:
             self.show_map = not self.show_map
+            return
+        elif key == pygame.K_TAB:
+            self.state = "status"
+            self.status_idx = 0
             return
         elif key == pygame.K_f:
             if len(self.party.demons) >= 2:
@@ -626,6 +635,18 @@ class Game:
             if self.party.pending_points <= 0:
                 self.state = "explore"
 
+    def _handle_status_key(self, key):
+        """Ally status screen: Up/Down picks an ally (wrapping),
+        Tab/Esc closes back to explore."""
+        if key in (pygame.K_TAB, pygame.K_ESCAPE):
+            self.state = "explore"
+            return
+        count = self.party.ally_count()
+        if key == pygame.K_UP:
+            self.status_idx = (self.status_idx - 1) % count
+        elif key == pygame.K_DOWN:
+            self.status_idx = (self.status_idx + 1) % count
+
     # -- battle fx (attack animations) ------------------------------------
     # Cosmetic overlay effects only: actions resolve immediately and
     # the player can act while an animation plays. Fx never block
@@ -892,7 +913,7 @@ class Game:
             draw_text(surface, "— style dungeon crawler —", 320, 200, CYAN, 24)
             draw_text(surface, "A fan-made tribute. Not affiliated with Atlus.", 300, 230, (150, 150, 170), 18)
             draw_text(surface, "Press ENTER to enter the dungeon", 300, 300, WHITE, 24)
-            draw_text(surface, "WASD move / turn  Q,E strafe  M map  F fusion  F5 save", 240, 340, WHITE, 20)
+            draw_text(surface, "WASD move / turn  Q,E strafe  M map  F fusion  TAB status  F5 save", 240, 340, WHITE, 20)
             draw_text(surface, "Talk to demons. Recruit them. Fuse them. Beat the Minotaur.", 220, 370, WHITE, 20)
             return
         if self.state in ("win", "gameover"):
@@ -921,13 +942,17 @@ class Game:
         draw_panel(surface, pygame.Rect(580, 388, 372, 130))
         for i, line in enumerate(self.log_lines[-5:]):
             draw_text(surface, line, 590, 396 + i * 26, WHITE, 17)
-        draw_text(surface, "WASD move  Q/E strafe  M map  F fusion  F5 save", 580, 522, DIM, 16)
+        draw_text(surface, "WASD move  Q/E strafe  M map  F fusion  TAB status  F5 save", 580, 522, DIM, 16)
         if self.show_map:
             draw_automap(surface, self.floor_map, self.player, x=620, y=20)
         if self.state == "levelup":
             # Allocation panel over the dungeon view; the explore
             # rendering above stays as the backdrop.
             draw_levelup(surface, self.party, self.levelup_idx, x=240, y=90, w=480)
+        if self.state == "status":
+            # Ally status screen over the dungeon view, same backdrop.
+            draw_status_screen(surface, self.party, self.status_idx,
+                               x=60, y=40, w=840, h=420)
 
     def _render_battle(self, surface):
         # Layout (960x540): enemies 0..~220, command row 228..258,

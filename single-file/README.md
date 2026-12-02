@@ -46,7 +46,7 @@ runs on its own from any folder.
 
 | Context | Keys |
 |---|---|
-| Explore | W/S forward/back, A/D turn 90°, Q/E strafe, M automap, F fusion, F5 save, F9 load, Esc quit |
+| Explore | W/S forward/back, A/D turn 90°, Q/E strafe, M automap, F fusion, Tab ally status, F5 save, F9 load, Esc quit |
 | Battle | Left/Right choose command, Up/Down choose target, Enter confirm, Esc close submenu |
 | Battle (submenu) | Up/Down choose, Enter confirm, Esc back |
 

@@ -403,6 +403,78 @@ def draw_levelup(surface, party, selected, x, y, w):
     draw_text(surface, "Up/Down choose · ENTER spend point",
               x + 16, y + height - 26, DIM, 16)
 
+def draw_status_screen(surface, party, selected, x, y, w, h):
+    """Ally status screen: the party list on the left (Hero first,
+    then recruited demons in party order, each with HP/MP bars) and
+    a detail panel for the selected ally on the right — level,
+    HP/MP, Attack/Defense, skills, weaknesses and resistances.
+    Renders from Party.ally_info(); `selected` is an ally index
+    (0 = Hero). The selected ally is gold, like the menus."""
+    draw_panel(surface, pygame.Rect(x, y, w, h))
+    draw_text(surface, "STATUS", x + 16, y + 10, GOLD, 24)
+    count = party.ally_count()
+    selected = max(0, min(selected, count - 1))
+    list_w = 300
+    row_h = 64
+    for i in range(count):
+        info = party.ally_info(i)
+        row_y = y + 48 + i * row_h
+        is_sel = i == selected
+        if is_sel:
+            pygame.draw.rect(surface, GOLD,
+                             (x + 8, row_y - 4, list_w - 8, row_h - 6), 2)
+        pygame.draw.rect(surface, info["color"], (x + 16, row_y + 4, 10, 10))
+        draw_text(surface, f"{info['name']}  Lv.{info['level']}",
+                  x + 34, row_y, GOLD if is_sel else WHITE, 20)
+        bar_x, bar_w = x + 16, list_w - 32
+        _draw_bar(surface, bar_x, row_y + 24, bar_w, 11,
+                  _clamp_ratio(info["hp"], info["max_hp"]),
+                  HP_BAR_BG, HP_BAR_FILL, "HP",
+                  f"{info['hp']}/{info['max_hp']}")
+        _draw_bar(surface, bar_x, row_y + 39, bar_w, 11,
+                  _clamp_ratio(info["mp"], info["max_mp"]),
+                  MP_BAR_BG, MP_BAR_FILL, "MP",
+                  f"{info['mp']}/{info['max_mp']}")
+    # Detail panel for the selected ally.
+    info = party.ally_info(selected)
+    dx = x + list_w + 16
+    dw = w - list_w - 32
+    draw_panel(surface, pygame.Rect(dx, y + 44, dw, h - 60))
+    draw_text(surface, f"{info['name']}  Lv.{info['level']}",
+              dx + 16, y + 56, GOLD, 24)
+    bar_w = dw - 32
+    _draw_bar(surface, dx + 16, y + 92, bar_w, 13,
+              _clamp_ratio(info["hp"], info["max_hp"]),
+              HP_BAR_BG, HP_BAR_FILL, "HP",
+              f"{info['hp']}/{info['max_hp']}")
+    _draw_bar(surface, dx + 16, y + 111, bar_w, 13,
+              _clamp_ratio(info["mp"], info["max_mp"]),
+              MP_BAR_BG, MP_BAR_FILL, "MP",
+              f"{info['mp']}/{info['max_mp']}")
+    line_y = y + 136
+    draw_text(surface,
+              f"Attack: {info['attack']}    Defense: {info['defense']}",
+              dx + 16, line_y, WHITE, 20)
+    line_y += 28
+    if "exp" in info:
+        draw_text(surface, f"EXP: {info['exp']} / {info['exp_next']}",
+                  dx + 16, line_y, WHITE, 20)
+        line_y += 28
+    draw_text(surface, "Skills:", dx + 16, line_y, CYAN, 20)
+    line_y += 26
+    for skill in info["skills"] or ["(none)"]:
+        draw_text(surface, f"  {skill}", dx + 16, line_y, WHITE, 19)
+        line_y += 23
+    line_y += 6
+    draw_text(surface, f"Weak: {', '.join(info['weak']) or 'None'}",
+              dx + 16, line_y, WHITE, 19)
+    line_y += 24
+    draw_text(surface, f"Resist: {', '.join(info['resist']) or 'None'}",
+              dx + 16, line_y, WHITE, 19)
+    draw_text(surface, "Up/Down select ally · TAB/ESC close",
+              x + 16, y + h - 28, DIM, 16)
+
+
 
 # =====================================================================
 # SECTION 3 — demons, skills, affinities, fusion table
@@ -967,6 +1039,42 @@ class Party:
             setattr(self, stat, getattr(self, stat) + gain)
         self.pending_points -= 1
         return True
+
+    def ally_count(self):
+        """Number of allies the status screen lists: the Hero plus
+        each living recruited demon (dead demons are removed from
+        the party when they fall in battle, so this is every demon)."""
+        return 1 + len([d for d in self.demons if d.is_alive()])
+
+    def ally_info(self, idx):
+        """Status readout for one ally: idx 0 = Hero, 1+ = recruited
+        demons in party order — the same convention as
+        Battle.living_allies / ally_idx. Live values, so damage
+        taken and MP spent show up. Skills are the usable ones
+        (the plain 'Attack' placeholder is filtered out, exactly
+        like Battle.demon_skill_options). The Hero has no elemental
+        affinities. None when idx is out of range."""
+        if idx == 0:
+            return {"name": self.hero_name, "level": self.level,
+                    "exp": self.exp, "exp_next": exp_for_level(self.level),
+                    "hp": self.hp, "max_hp": self.max_hp,
+                    "mp": self.mp, "max_mp": self.max_mp,
+                    "attack": self.attack, "defense": self.defense,
+                    "skills": [s for s in self.skills if s in SKILLS],
+                    "weak": [], "resist": [],
+                    "color": (255, 210, 90)}  # matches ui.GOLD
+        demons = [d for d in self.demons if d.is_alive()]
+        if not 1 <= idx <= len(demons):
+            return None
+        demon = demons[idx - 1]
+        return {"name": demon.name, "level": demon.level,
+                "hp": demon.hp, "max_hp": demon.max_hp,
+                "mp": demon.mp, "max_mp": demon.max_mp,
+                "attack": demon.attack, "defense": demon.defense,
+                "skills": [s for s in demon.skills
+                           if s != "Attack" and s in SKILLS],
+                "weak": list(demon.weak), "resist": list(demon.resist),
+                "color": tuple(demon.color)}
 
     def add_item(self, name, count=1):
         if name.startswith("Macca"):
@@ -2514,7 +2622,8 @@ def load_game(path=None):
 
 States are strings so tests can inspect `game.state` without pygame.
 Keyboard (explore): W/Up forward, S/Down back, A/Left turn left,
-D/Right turn right, Q/E strafe, M automap, F fusion, F5 save, Esc quit.
+D/Right turn right, Q/E strafe, M automap, F fusion, Tab ally status,
+F5 save, Esc quit.
 Keyboard (battle): Left/Right choose command, Up/Down choose target,
 Enter confirm, Esc back to menu. Submenus use Up/Down + Enter + Esc.
 ANALYZE opens an enemy scan panel (Up/Down switch enemy, Enter/Esc
@@ -2663,7 +2772,7 @@ class Game:
         self.player = Player()
         self.player.set_start(self.floor_map)
         self.floor_map.mark_visited(*self.player.pos)
-        self.state = "title"  # title, explore, battle, fusion, levelup, win, gameover
+        self.state = "title"  # title, explore, battle, fusion, levelup, status, win, gameover
         self.show_map = False
         self.log_lines = ["You enter the dungeon. Find the stairs down..."]
         self.battle = None
@@ -2677,6 +2786,7 @@ class Game:
         self.fusion_idx = 0
         self.fusion_selected = []
         self.levelup_idx = 0  # selected stat on the level-up screen
+        self.status_idx = 0  # selected ally on the status screen
         self.screen = None
         self.clock = None
         self.fx = []  # active battle animation effects (see _spawn_fx)
@@ -2835,6 +2945,9 @@ class Game:
         if self.state == "levelup":
             self._handle_levelup_key(key)
             return
+        if self.state == "status":
+            self._handle_status_key(key)
+            return
         if self.state == "battle":
             self._handle_battle_key(key)
             return
@@ -2854,6 +2967,10 @@ class Game:
             moved = self.player.strafe_right(self.floor_map)
         elif key == pygame.K_m:
             self.show_map = not self.show_map
+            return
+        elif key == pygame.K_TAB:
+            self.state = "status"
+            self.status_idx = 0
             return
         elif key == pygame.K_f:
             if len(self.party.demons) >= 2:
@@ -3122,6 +3239,18 @@ class Game:
             if self.party.pending_points <= 0:
                 self.state = "explore"
 
+    def _handle_status_key(self, key):
+        """Ally status screen: Up/Down picks an ally (wrapping),
+        Tab/Esc closes back to explore."""
+        if key in (pygame.K_TAB, pygame.K_ESCAPE):
+            self.state = "explore"
+            return
+        count = self.party.ally_count()
+        if key == pygame.K_UP:
+            self.status_idx = (self.status_idx - 1) % count
+        elif key == pygame.K_DOWN:
+            self.status_idx = (self.status_idx + 1) % count
+
     # -- battle fx (attack animations) ------------------------------------
     # Cosmetic overlay effects only: actions resolve immediately and
     # the player can act while an animation plays. Fx never block
@@ -3388,7 +3517,7 @@ class Game:
             draw_text(surface, "— style dungeon crawler —", 320, 200, CYAN, 24)
             draw_text(surface, "A fan-made tribute. Not affiliated with Atlus.", 300, 230, (150, 150, 170), 18)
             draw_text(surface, "Press ENTER to enter the dungeon", 300, 300, WHITE, 24)
-            draw_text(surface, "WASD move / turn  Q,E strafe  M map  F fusion  F5 save", 240, 340, WHITE, 20)
+            draw_text(surface, "WASD move / turn  Q,E strafe  M map  F fusion  TAB status  F5 save", 240, 340, WHITE, 20)
             draw_text(surface, "Talk to demons. Recruit them. Fuse them. Beat the Minotaur.", 220, 370, WHITE, 20)
             return
         if self.state in ("win", "gameover"):
@@ -3417,13 +3546,17 @@ class Game:
         draw_panel(surface, pygame.Rect(580, 388, 372, 130))
         for i, line in enumerate(self.log_lines[-5:]):
             draw_text(surface, line, 590, 396 + i * 26, WHITE, 17)
-        draw_text(surface, "WASD move  Q/E strafe  M map  F fusion  F5 save", 580, 522, DIM, 16)
+        draw_text(surface, "WASD move  Q/E strafe  M map  F fusion  TAB status  F5 save", 580, 522, DIM, 16)
         if self.show_map:
             draw_automap(surface, self.floor_map, self.player, x=620, y=20)
         if self.state == "levelup":
             # Allocation panel over the dungeon view; the explore
             # rendering above stays as the backdrop.
             draw_levelup(surface, self.party, self.levelup_idx, x=240, y=90, w=480)
+        if self.state == "status":
+            # Ally status screen over the dungeon view, same backdrop.
+            draw_status_screen(surface, self.party, self.status_idx,
+                               x=60, y=40, w=840, h=420)
 
     def _render_battle(self, surface):
         # Layout (960x540): enemies 0..~220, command row 228..258,

@@ -251,3 +251,75 @@ def draw_levelup(surface, party, selected, x, y, w):
         line_y += 22
     draw_text(surface, "Up/Down choose · ENTER spend point",
               x + 16, y + height - 26, DIM, 16)
+
+def draw_status_screen(surface, party, selected, x, y, w, h):
+    """Ally status screen: the party list on the left (Hero first,
+    then recruited demons in party order, each with HP/MP bars) and
+    a detail panel for the selected ally on the right — level,
+    HP/MP, Attack/Defense, skills, weaknesses and resistances.
+    Renders from Party.ally_info(); `selected` is an ally index
+    (0 = Hero). The selected ally is gold, like the menus."""
+    draw_panel(surface, pygame.Rect(x, y, w, h))
+    draw_text(surface, "STATUS", x + 16, y + 10, GOLD, 24)
+    count = party.ally_count()
+    selected = max(0, min(selected, count - 1))
+    list_w = 300
+    row_h = 64
+    for i in range(count):
+        info = party.ally_info(i)
+        row_y = y + 48 + i * row_h
+        is_sel = i == selected
+        if is_sel:
+            pygame.draw.rect(surface, GOLD,
+                             (x + 8, row_y - 4, list_w - 8, row_h - 6), 2)
+        pygame.draw.rect(surface, info["color"], (x + 16, row_y + 4, 10, 10))
+        draw_text(surface, f"{info['name']}  Lv.{info['level']}",
+                  x + 34, row_y, GOLD if is_sel else WHITE, 20)
+        bar_x, bar_w = x + 16, list_w - 32
+        _draw_bar(surface, bar_x, row_y + 24, bar_w, 11,
+                  _clamp_ratio(info["hp"], info["max_hp"]),
+                  HP_BAR_BG, HP_BAR_FILL, "HP",
+                  f"{info['hp']}/{info['max_hp']}")
+        _draw_bar(surface, bar_x, row_y + 39, bar_w, 11,
+                  _clamp_ratio(info["mp"], info["max_mp"]),
+                  MP_BAR_BG, MP_BAR_FILL, "MP",
+                  f"{info['mp']}/{info['max_mp']}")
+    # Detail panel for the selected ally.
+    info = party.ally_info(selected)
+    dx = x + list_w + 16
+    dw = w - list_w - 32
+    draw_panel(surface, pygame.Rect(dx, y + 44, dw, h - 60))
+    draw_text(surface, f"{info['name']}  Lv.{info['level']}",
+              dx + 16, y + 56, GOLD, 24)
+    bar_w = dw - 32
+    _draw_bar(surface, dx + 16, y + 92, bar_w, 13,
+              _clamp_ratio(info["hp"], info["max_hp"]),
+              HP_BAR_BG, HP_BAR_FILL, "HP",
+              f"{info['hp']}/{info['max_hp']}")
+    _draw_bar(surface, dx + 16, y + 111, bar_w, 13,
+              _clamp_ratio(info["mp"], info["max_mp"]),
+              MP_BAR_BG, MP_BAR_FILL, "MP",
+              f"{info['mp']}/{info['max_mp']}")
+    line_y = y + 136
+    draw_text(surface,
+              f"Attack: {info['attack']}    Defense: {info['defense']}",
+              dx + 16, line_y, WHITE, 20)
+    line_y += 28
+    if "exp" in info:
+        draw_text(surface, f"EXP: {info['exp']} / {info['exp_next']}",
+                  dx + 16, line_y, WHITE, 20)
+        line_y += 28
+    draw_text(surface, "Skills:", dx + 16, line_y, CYAN, 20)
+    line_y += 26
+    for skill in info["skills"] or ["(none)"]:
+        draw_text(surface, f"  {skill}", dx + 16, line_y, WHITE, 19)
+        line_y += 23
+    line_y += 6
+    draw_text(surface, f"Weak: {', '.join(info['weak']) or 'None'}",
+              dx + 16, line_y, WHITE, 19)
+    line_y += 24
+    draw_text(surface, f"Resist: {', '.join(info['resist']) or 'None'}",
+              dx + 16, line_y, WHITE, 19)
+    draw_text(surface, "Up/Down select ally · TAB/ESC close",
+              x + 16, y + h - 28, DIM, 16)
+
