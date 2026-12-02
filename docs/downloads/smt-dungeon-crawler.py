@@ -63,7 +63,7 @@ SAVE_PATH = os.path.join(BASE_DIR, "save.json")
 
 # Embedded copies of assets/data/demons.json (the 3 custom entries;
 # the full builtin roster lives in BUILTIN_DEMONS below).
-EMBEDDED_DEMON_JSON = {'Jack Frost': {'attack': 11, 'color': [190, 225, 255], 'defense': 6, 'exp': 26, 'hp': 42, 'level': 4, 'macca': 35, 'mp': 22, 'resist': ['ice'], 'skills': ['Bufu', 'Dia'], 'sprite': 'jack_frost.png', 'talk': 'Hee-ho! Jack Frost is here, ho!', 'weak': ['fire']}, 'Mothman': {'attack': 13, 'color': [120, 100, 180], 'defense': 6, 'exp': 35, 'hp': 48, 'level': 5, 'macca': 40, 'mp': 15, 'resist': ['elec'], 'skills': ['Zio'], 'sprite': 'mothman.png', 'talk': 'The night is my domain, human.', 'weak': ['light']}, 'Pixie': {'attack': 8, 'color': [255, 170, 220], 'defense': 4, 'exp': 14, 'hp': 28, 'level': 2, 'macca': 22, 'mp': 18, 'resist': ['elec'], 'skills': ['Dia', 'Zio'], 'sprite': 'pixie.png', 'talk': "Hee-hee! I'm Pixie, fairy of the forest!", 'weak': ['fire']}}
+EMBEDDED_DEMON_JSON = {'Jack Frost': {'attack': 11, 'color': [190, 225, 255], 'defense': 6, 'exp': 26, 'hp': 42, 'level': 4, 'macca': 35, 'mp': 22, 'resist': ['ice'], 'skills': ['Bufu', 'Dia'], 'sprite': 'jack_frost.png', 'talk': 'Hee-ho! Jack Frost is here, ho!', 'weak': ['fire']}, 'Ukobach': {'attack': 13, 'color': [240, 105, 35], 'defense': 6, 'exp': 35, 'hp': 48, 'level': 5, 'macca': 40, 'mp': 15, 'resist': ['fire'], 'skills': ['Agi'], 'sprite': 'ukobach.png', 'talk': 'Hee! Ukobach keeps the fire burning!', 'weak': ['ice']}, 'Pixie': {'attack': 8, 'color': [255, 170, 220], 'defense': 4, 'exp': 14, 'hp': 28, 'level': 2, 'macca': 22, 'mp': 18, 'resist': ['elec'], 'skills': ['Dia', 'Zio'], 'sprite': 'pixie.png', 'talk': "Hee-hee! I'm Pixie, fairy of the forest!", 'weak': ['fire']}}
 
 # Embedded copies of assets/maps/floor1-3.json.
 EMBEDDED_MAPS = [{'name': 'Floor 1', 'grid': ['##############', '#S...#......##', '#....#..C...##', '#.##...##...##', '#.#....#....##', '#.#.##.#.##.##', '#...#..#....##', '##..#..###..##', '#...#......C##', '#.#####.##..##', '#.....#...#.##', '#.C...#...#.##', '#.....#..D..##', '##############'], 'chests': [{'x': 8, 'y': 2, 'item': 'Medicine'}, {'x': 11, 'y': 8, 'item': 'Life Stone'}, {'x': 2, 'y': 11, 'item': 'Macca x80'}]}, {'name': 'Floor 2', 'grid': ['##############', '#S..#....#...#', '#...#..#.#.C.#', '#.###..#.#...#', '#.....#...#..#', '#.##..#.###..#', '#.#...#.#....#', '#.#.###.#.##.#', '#...#...#....#', '###.#.###.##.#', '#C..#.....#..#', '#.###.##..#..#', '#....#...#D..#', '##############'], 'chests': [{'x': 11, 'y': 2, 'item': 'Chakra Drop'}, {'x': 1, 'y': 10, 'item': 'Bead'}]}, {'name': 'Floor 3', 'grid': ['##############', '#S...#......##', '#.##.#..##..##', '#....#..#..C##', '##.###..#...##', '#....#..##..##', '#.##...#...###', '#.#.##.#.#..##', '#.#....#.#..##', '#.######.#.###', '#C....#..#..##', '#.##..#..#B.##', '#....#...#..##', '##############'], 'chests': [{'x': 11, 'y': 3, 'item': 'Bead'}, {'x': 1, 'y': 10, 'item': 'Life Stone'}]}]
@@ -417,9 +417,9 @@ BUILTIN_DEMONS = {
     "Minotaur": {"level": 10, "hp": 180, "mp": 20, "attack": 22, "defense": 10, "exp": 200, "macca": 300,
                 "skills": ["Attack", "Agi"], "weak": ["ice"], "resist": ["fire"], "sprite": "minotaur.png",
                 "color": [200, 90, 70], "talk": "MOOO! None shall pass the third floor!"},
-    "Mothman": {"level": 5, "hp": 48, "mp": 15, "attack": 13, "defense": 6, "exp": 35, "macca": 40,
-                "skills": ["Zio"], "weak": ["light"], "resist": ["elec"], "sprite": "mothman.png",
-                "color": [120, 100, 180], "talk": "The night is my domain, human."},
+    "Ukobach": {"level": 5, "hp": 48, "mp": 15, "attack": 13, "defense": 6, "exp": 35, "macca": 40,
+                "skills": ["Agi"], "weak": ["ice"], "resist": ["fire"], "sprite": "ukobach.png",
+                "color": [240, 105, 35], "talk": "Hee! Ukobach keeps the fire burning!"},
     # Fusion results (see party.fuse_demons)
     "Pyro Jack": {"level": 7, "hp": 70, "mp": 35, "attack": 17, "defense": 8, "exp": 60, "macca": 70,
                 "skills": ["Agi", "Bufu"], "weak": ["ice"], "resist": ["fire"], "sprite": "pyro_jack.png",
@@ -436,11 +436,12 @@ FUSION_TABLE = {
     frozenset({"Jack Frost", "Slime"}): "Pyro Jack",
     frozenset({"Kodama", "Angel"}): "High Pixie",
     frozenset({"Zombie", "Slime"}): "Pyro Jack",
-    # Mothman: Pixie's Zio + Zombie's night/dark nature -> Mothman,
-    # obtainable from Floor 2 onwards (Pixie is Floor 1, Zombie Floor 2),
-    # and a recruited Mothman fuses with Pixie into High Pixie.
-    frozenset({"Pixie", "Zombie"}): "Mothman",
-    frozenset({"Pixie", "Mothman"}): "High Pixie",
+    # Ukobach: Pixie's fairy spark + Zombie's restless soul -> Ukobach,
+    # the little furnace imp, obtainable from Floor 2 onwards (Pixie
+    # is Floor 1, Zombie Floor 2), and a recruited Ukobach fuses with
+    # Pixie into High Pixie.
+    frozenset({"Pixie", "Zombie"}): "Ukobach",
+    frozenset({"Pixie", "Ukobach"}): "High Pixie",
 }
 
 
@@ -513,7 +514,21 @@ class Demon:
 
     @classmethod
     def from_dict(cls, d, data=None):
-        demon = cls(d["name"], data=data, level=d.get("level", 1))
+        defs = data if data is not None else BUILTIN_DEMONS
+        if d["name"] not in defs:
+            # A demon that no longer exists (removed/renamed since the
+            # save was written): keep the saved name/level/HP/MP and
+            # fill the rest with sane defaults, instead of crashing
+            # or silently turning into a Slime (Demon.__init__'s
+            # unknown-name fallback renames it).
+            defs = {**defs, d["name"]: {
+                "level": d.get("level", 1), "hp": d.get("max_hp", 30),
+                "mp": d.get("max_mp", 10), "attack": 8, "defense": 4,
+                "exp": 15, "macca": 20, "skills": ["Attack"],
+                "weak": [], "resist": [],
+                "sprite": f"{d['name'].lower().replace(' ', '_')}.png",
+                "color": [200, 200, 200], "talk": "..."}}
+        demon = cls(d["name"], data=defs, level=d.get("level", 1))
         demon.hp = d.get("hp", demon.max_hp)
         demon.max_hp = d.get("max_hp", demon.max_hp)
         demon.mp = d.get("mp", demon.max_mp)
@@ -979,7 +994,7 @@ import random
 ENCOUNTER_TABLE = {
     0: ["Pixie", "Kodama", "Slime"],
     1: ["Jack Frost", "Slime", "Zombie"],
-    2: ["Angel", "Zombie", "Jack Frost", "Mothman"],
+    2: ["Angel", "Zombie", "Jack Frost", "Ukobach"],
 }
 
 

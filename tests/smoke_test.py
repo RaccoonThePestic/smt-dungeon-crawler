@@ -44,10 +44,10 @@ class SmokeTest(unittest.TestCase):
         inv = assets.list_inventory()
         self.assertIn("stone", inv["wall_textures"])
         self.assertIn("pixie", inv["demon_sprites"])
-        # Mothman now ships with a placeholder sprite and real stats,
+        # Ukobach now ships with a placeholder sprite and real stats,
         # so it loads as itself instead of falling back to a ghost.
-        self.assertIn("mothman", inv["demon_sprites"])
-        sprite = assets.demon_sprite(Demon("Mothman", data=merged_demon_defs(assets.demon_defs)))
+        self.assertIn("ukobach", inv["demon_sprites"])
+        sprite = assets.demon_sprite(Demon("Ukobach", data=merged_demon_defs(assets.demon_defs)))
         self.assertIsNotNone(sprite)
 
     def test_title_movement_and_render(self):
@@ -792,20 +792,20 @@ class SmokeTest(unittest.TestCase):
         game.handle_key(pygame.K_ESCAPE)
         self.assertIsNone(game.submenu)
 
-    def test_mothman_fusion(self):
-        # Mothman is part of fusion now, both ways: Pixie + Zombie
-        # (Floor 1 + Floor 2 recruits) makes Mothman before Floor 3,
-        # and a recruited Mothman + Pixie makes High Pixie.
+    def test_ukobach_fusion(self):
+        # Ukobach is part of fusion now, both ways: Pixie + Zombie
+        # (Floor 1 + Floor 2 recruits) makes Ukobach before Floor 3,
+        # and a recruited Ukobach + Pixie makes High Pixie.
         party = Party()
         party.recruit(Demon("Pixie"))
         party.recruit(Demon("Zombie"))
         result = party.fuse("Pixie", "Zombie")
         self.assertIsNotNone(result)
-        self.assertEqual(result.name, "Mothman")
-        self.assertEqual(result.skills, ["Zio"])
+        self.assertEqual(result.name, "Ukobach")
+        self.assertEqual(result.skills, ["Agi"])
         self.assertEqual(len(party.demons), 1)
         party.recruit(Demon("Pixie"))
-        result = party.fuse("Pixie", "Mothman")
+        result = party.fuse("Pixie", "Ukobach")
         self.assertIsNotNone(result)
         self.assertEqual(result.name, "High Pixie")
         self.assertEqual(len(party.demons), 1)
@@ -1183,29 +1183,29 @@ class SmokeTest(unittest.TestCase):
         enemies = roll_encounter(0, rng=random.Random(5))
         self.assertTrue(1 <= len(enemies) <= 2)
 
-    def test_mothman_encounterable(self):
-        # Mothman is a real demon now, not just a demons.json example:
+    def test_ukobach_encounterable(self):
+        # Ukobach is a real demon now, not just a demons.json example:
         # correct stats, and it can actually roll on Floor 3.
-        mothman = Demon("Mothman")
-        self.assertEqual(mothman.level, 5)
-        self.assertEqual(mothman.skills, ["Zio"])
-        self.assertEqual(mothman.talk, "The night is my domain, human.")
+        ukobach = Demon("Ukobach")
+        self.assertEqual(ukobach.level, 5)
+        self.assertEqual(ukobach.skills, ["Agi"])
+        self.assertEqual(ukobach.talk, "Hee! Ukobach keeps the fire burning!")
         seen = set()
         for seed in range(50):
             for enemy in roll_encounter(2, rng=random.Random(seed)):
                 seen.add(enemy.name)
-        self.assertIn("Mothman", seen)
+        self.assertIn("Ukobach", seen)
         # A custom demon added to the table via demons.json works too,
         # because roll_encounter now receives the merged defs: find a
-        # seeded Floor 3 roll that yields Mothman and check its stats
+        # seeded Floor 3 roll that yields Ukobach and check its stats
         # come from the merged definitions, not the Slime fallback.
-        custom = merged_demon_defs({"Mothman": {"level": 5, "hp": 48, "mp": 15}})
-        mothman_rolls = [e for seed in range(50)
+        custom = merged_demon_defs({"Ukobach": {"level": 5, "hp": 48, "mp": 15}})
+        ukobach_rolls = [e for seed in range(50)
                          for e in roll_encounter(2, rng=random.Random(seed), data=custom)
-                         if e.name == "Mothman"]
-        self.assertTrue(mothman_rolls)
-        self.assertEqual(mothman_rolls[0].max_hp, 48)
-        self.assertEqual(mothman_rolls[0].max_mp, 15)
+                         if e.name == "Ukobach"]
+        self.assertTrue(ukobach_rolls)
+        self.assertEqual(ukobach_rolls[0].max_hp, 48)
+        self.assertEqual(ukobach_rolls[0].max_mp, 15)
 
     def test_enemy_sprite_aspect_preserved(self):
         # A tall 64x192 sprite must stay tall, not be stretched to
@@ -1463,15 +1463,15 @@ class SmokeTest(unittest.TestCase):
         self.assertEqual(loaded.demons[0].attack, 99)
         self.assertEqual(loaded.demons[0].skills, ["Dia", "Hama"])
 
-    def test_import_assets_knows_mothman(self):
-        # Regression: the old hardcoded demon list missed Mothman, so
-        # mothman.png was guessed as a wall texture.
+    def test_import_assets_knows_ukobach(self):
+        # Regression: the old hardcoded demon list missed Ukobach, so
+        # ukobach.png was guessed as a wall texture.
         spec = importlib.util.spec_from_file_location(
             "import_assets", os.path.join(ROOT, "tools", "import_assets.py"))
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        self.assertIn("mothman", mod.demon_names())
-        self.assertEqual(mod.guess_kind("/tmp/mothman.png", None), "demon")
+        self.assertIn("ukobach", mod.demon_names())
+        self.assertEqual(mod.guess_kind("/tmp/ukobach.png", None), "demon")
         self.assertEqual(mod.guess_kind("/tmp/pixie.png", None), "demon")
 
     def test_every_demon_has_a_skill(self):

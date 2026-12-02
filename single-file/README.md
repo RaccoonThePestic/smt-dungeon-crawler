@@ -64,10 +64,10 @@ Everything needed to play is embedded in the file:
 
 | Thing | Embedded | If present next to the file, it wins |
 |---|---|---|
-| Demon data | `BUILTIN_DEMONS` + the `demons.json` entries (Pixie, Jack Frost, Mothman) | `assets/data/demons.json` |
+| Demon data | `BUILTIN_DEMONS` + the `demons.json` entries (Pixie, Jack Frost, Ukobach) | `assets/data/demons.json` |
 | Floor maps | All 3 floor grids + chests | `assets/maps/floor1.json`, `floor2.json`, `floor3.json` |
 | Fusion recipes | `FUSION_TABLE` | — (in the file) |
-| Encounter tables | Floor 1/2/3 pools, incl. Mothman on Floor 3 | — (in the file; `--new` edits it) |
+| Encounter tables | Floor 1/2/3 pools, incl. Ukobach on Floor 3 | — (in the file; `--new` edits it) |
 | Wall/floor textures | Procedural brick/noise placeholders | `assets/textures/walls/*.png`, `assets/textures/floors/*.png` |
 | Demon sprites | Procedural ghost placeholders, colour-coded per demon | `assets/sprites/demons/*.png` (recursive, subfolders OK) |
 | Music | Synthesised 32 s A-minor loop (in memory) | `assets/audio/music/dungeon.ogg` (or any music file) |
@@ -83,7 +83,7 @@ crash the game; a placeholder is used and a warning is logged.
 The separate `tools/import_enemy_sprite.py` is built into this file:
 
 ```bash
-# Replace an existing enemy's sprite (Pixie, Jack Frost, Mothman, ...)
+# Replace an existing enemy's sprite (Pixie, Jack Frost, Ukobach, ...)
 python smt-dungeon-crawler.py --import-sprite my_pixie.png --demon Pixie
 
 # Bigger boss art
@@ -123,14 +123,14 @@ scaled by `sprite_scale`.
 
 ## Adding a demon by hand
 
-1. Save art as `assets/sprites/demons/mothman.png` (128×128 transparent
+1. Save art as `assets/sprites/demons/ukobach.png` (128×128 transparent
    PNG), or use `--import-sprite` above.
-2. Add it to `assets/data/demons.json` (Mothman is already in the
+2. Add it to `assets/data/demons.json` (Ukobach is already in the
    embedded copy as a working example):
    ```json
-   "Mothman": {"level": 5, "hp": 48, "mp": 15, "attack": 13, "defense": 6,
-     "exp": 35, "macca": 40, "skills": ["Zio"], "weak": ["light"], "resist": ["elec"],
-     "sprite": "mothman.png", "color": [120, 100, 180], "talk": "The night is my domain, human."}
+   "Ukobach": {"level": 5, "hp": 48, "mp": 15, "attack": 13, "defense": 6,
+     "exp": 35, "macca": 40, "skills": ["Agi"], "weak": ["ice"], "resist": ["fire"],
+     "sprite": "ukobach.png", "color": [240, 105, 35], "talk": "Hee! Ukobach keeps the fire burning!"}
    ```
 3. Add its name to the encounter table for a floor — use
    `--import-sprite … --new --floor 3`, which does it for you. (Encounters
@@ -146,7 +146,7 @@ Verified 2026-11-23 against the multi-file project:
   **only the single file** in an empty folder): title → explore, music
   playing, movement/turning, rendering, full battle, recruitment via
   Talk, fusion (Pixie + Jack Frost → Pyro Jack), boss-to-win path with
-  the boss sting, Mothman on Floor 3 (48 HP, Zio), chest + encounter
+  the boss sting, Ukobach on Floor 3 (48 HP, Agi), chest + encounter
   SFX, save/load — all pass.
 - `--import-sprite` CLI tested in the same empty folder with a tall
   64×192 test sprite: aspect ratio preserved (centre opaque, edges

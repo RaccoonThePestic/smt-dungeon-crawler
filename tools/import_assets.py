@@ -49,7 +49,7 @@ def _slug(name):
 def demon_names():
     """All known demon slugs: builtins + anything in demons.json.
 
-    Previously this was a hardcoded set, so Mothman — and any demon
+    Previously this was a hardcoded set, so Ukobach — and any demon
     a user added in demons.json — was mis-guessed as a wall texture.
     For enemy sprites, prefer tools/import_enemy_sprite.py, which
     also registers the demon; this stays in sync with it.

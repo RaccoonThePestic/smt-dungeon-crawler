@@ -2,7 +2,7 @@
 """Import an enemy sprite — the one-command way to add / replace enemy art.
 
 Usage:
-  # Replace an existing enemy's sprite (Pixie, Jack Frost, Mothman, ...)
+  # Replace an existing enemy's sprite (Pixie, Jack Frost, Ukobach, ...)
   python tools/import_enemy_sprite.py my_pixie.png --demon Pixie
 
   # Import art for an enemy defined in assets/data/demons.json already
@@ -196,7 +196,7 @@ def add_to_encounters(demon_name, floor):
         # Already mentioned somewhere in battle.py — assume it's in the table.
         return False
     idx = floor - 1
-    # Match e.g.  2: ["Angel", "Zombie", "Jack Frost", "Mothman"],
+    # Match e.g.  2: ["Angel", "Zombie", "Jack Frost", "Ukobach"],
     pattern = re.compile(rf"^(\s*{idx}:\s*\[)([^\]]*)(\],)", re.MULTILINE)
     m = pattern.search(text)
     if not m:

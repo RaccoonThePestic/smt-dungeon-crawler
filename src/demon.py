@@ -42,9 +42,9 @@ BUILTIN_DEMONS = {
     "Minotaur": {"level": 10, "hp": 180, "mp": 20, "attack": 22, "defense": 10, "exp": 200, "macca": 300,
                 "skills": ["Attack", "Agi"], "weak": ["ice"], "resist": ["fire"], "sprite": "minotaur.png",
                 "color": [200, 90, 70], "talk": "MOOO! None shall pass the third floor!"},
-    "Mothman": {"level": 5, "hp": 48, "mp": 15, "attack": 13, "defense": 6, "exp": 35, "macca": 40,
-                "skills": ["Zio"], "weak": ["light"], "resist": ["elec"], "sprite": "mothman.png",
-                "color": [120, 100, 180], "talk": "The night is my domain, human."},
+    "Ukobach": {"level": 5, "hp": 48, "mp": 15, "attack": 13, "defense": 6, "exp": 35, "macca": 40,
+                "skills": ["Agi"], "weak": ["ice"], "resist": ["fire"], "sprite": "ukobach.png",
+                "color": [240, 105, 35], "talk": "Hee! Ukobach keeps the fire burning!"},
     # Fusion results (see party.fuse_demons)
     "Pyro Jack": {"level": 7, "hp": 70, "mp": 35, "attack": 17, "defense": 8, "exp": 60, "macca": 70,
                 "skills": ["Agi", "Bufu"], "weak": ["ice"], "resist": ["fire"], "sprite": "pyro_jack.png",
@@ -61,11 +61,12 @@ FUSION_TABLE = {
     frozenset({"Jack Frost", "Slime"}): "Pyro Jack",
     frozenset({"Kodama", "Angel"}): "High Pixie",
     frozenset({"Zombie", "Slime"}): "Pyro Jack",
-    # Mothman: Pixie's Zio + Zombie's night/dark nature -> Mothman,
-    # obtainable from Floor 2 onwards (Pixie is Floor 1, Zombie Floor 2),
-    # and a recruited Mothman fuses with Pixie into High Pixie.
-    frozenset({"Pixie", "Zombie"}): "Mothman",
-    frozenset({"Pixie", "Mothman"}): "High Pixie",
+    # Ukobach: Pixie's fairy spark + Zombie's restless soul -> Ukobach,
+    # the little furnace imp, obtainable from Floor 2 onwards (Pixie
+    # is Floor 1, Zombie Floor 2), and a recruited Ukobach fuses with
+    # Pixie into High Pixie.
+    frozenset({"Pixie", "Zombie"}): "Ukobach",
+    frozenset({"Pixie", "Ukobach"}): "High Pixie",
 }
 
 
@@ -138,7 +139,21 @@ class Demon:
 
     @classmethod
     def from_dict(cls, d, data=None):
-        demon = cls(d["name"], data=data, level=d.get("level", 1))
+        defs = data if data is not None else BUILTIN_DEMONS
+        if d["name"] not in defs:
+            # A demon that no longer exists (removed/renamed since the
+            # save was written): keep the saved name/level/HP/MP and
+            # fill the rest with sane defaults, instead of crashing
+            # or silently turning into a Slime (Demon.__init__'s
+            # unknown-name fallback renames it).
+            defs = {**defs, d["name"]: {
+                "level": d.get("level", 1), "hp": d.get("max_hp", 30),
+                "mp": d.get("max_mp", 10), "attack": 8, "defense": 4,
+                "exp": 15, "macca": 20, "skills": ["Attack"],
+                "weak": [], "resist": [],
+                "sprite": f"{d['name'].lower().replace(' ', '_')}.png",
+                "color": [200, 200, 200], "talk": "..."}}
+        demon = cls(d["name"], data=defs, level=d.get("level", 1))
         demon.hp = d.get("hp", demon.max_hp)
         demon.max_hp = d.get("max_hp", demon.max_hp)
         demon.mp = d.get("mp", demon.max_mp)

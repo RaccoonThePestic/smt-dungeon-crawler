@@ -26,7 +26,7 @@ from .demon import Demon, SKILLS
 ENCOUNTER_TABLE = {
     0: ["Pixie", "Kodama", "Slime"],
     1: ["Jack Frost", "Slime", "Zombie"],
-    2: ["Angel", "Zombie", "Jack Frost", "Mothman"],
+    2: ["Angel", "Zombie", "Jack Frost", "Ukobach"],
 }
 
 

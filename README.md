@@ -86,7 +86,7 @@ At mood 2+ the demon joins you — if your party has room.
 **Fusion (F):** pick two party demons. Known recipes:
 Pixie + Jack Frost → Pyro Jack · Pixie + Kodama → High Pixie ·
 Jack Frost + Slime → Pyro Jack · Kodama + Angel → High Pixie ·
-Pixie + Zombie → Mothman · Pixie + Mothman → High Pixie.
+Pixie + Zombie → Ukobach · Pixie + Ukobach → High Pixie.
 
 ## Project structure
 
@@ -205,26 +205,26 @@ for every sprite at once.
 
 ### Concrete example — add a new demon
 
-1. Draw it and save it as `assets/sprites/demons/mothman.png`
+1. Draw it and save it as `assets/sprites/demons/ukobach.png`
    (128×128 transparent PNG).
 2. Add an entry to `assets/data/demons.json` (a working example,
-   Mothman, is already in the file):
+   Ukobach, is already in the file):
 
 ```json
-"Mothman": {
+"Ukobach": {
   "level": 5, "hp": 48, "mp": 15, "attack": 13, "defense": 6,
   "exp": 35, "macca": 40,
-  "skills": ["Zio"],
-  "weak": ["light"], "resist": ["elec"],
-  "sprite": "mothman.png",
-  "color": [120, 100, 180],
-  "talk": "The night is my domain, human."
+  "skills": ["Agi"],
+  "weak": ["ice"], "resist": ["fire"],
+  "sprite": "ukobach.png",
+  "color": [240, 105, 35],
+  "talk": "Hee! Ukobach keeps the fire burning!"
 }
 ```
 
-3. Restart the game. Mothman now appears in encounters on Floor 3
+3. Restart the game. Ukobach now appears in encounters on Floor 3
    (it is in `ENCOUNTER_TABLE` in `src/battle.py`, with its own
-   placeholder sprite at `assets/sprites/demons/mothman.png` — replace
+   placeholder sprite at `assets/sprites/demons/ukobach.png` — replace
    that file with your own art to use it instead). To add a different
    demon of your own, use the importer — `python
    tools/import_enemy_sprite.py my_demon.png --new --floor 3` — which
@@ -287,7 +287,7 @@ The suite covers startup/title, movement/turning, rendering a frame,
 a full battle, recruitment via Talk, fusion, the boss-to-win path,
 maps/chests (including chest coordinates matching their `C` tiles
 and every floor being fully reachable from its start tile),
-asset loading, Mothman encounters on Floor 3, enemy
+asset loading, Ukobach encounters on Floor 3, enemy
 sprite importing (aspect preservation, per-demon scale, and the
 import tool's new-demon registration), and a drift guard that fails
 if the single-file build's embedded tables differ from `src/`.
