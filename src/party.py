@@ -96,10 +96,9 @@ class Party:
 
     def ally_count(self):
         """Number of allies the status screen lists: the Hero plus
-        each recruited demon, fallen (0 HP) ones included — a fallen
-        demon stays in the party until released or revived at the
-        healing spring."""
-        return 1 + len(self.demons)
+        each living recruited demon (dead demons are removed from
+        the party when they fall in battle, so this is every demon)."""
+        return 1 + len([d for d in self.demons if d.is_alive()])
 
     def ally_info(self, idx):
         """Status readout for one ally: idx 0 = Hero, 1+ = recruited
@@ -118,7 +117,7 @@ class Party:
                     "skills": [s for s in self.skills if s in SKILLS],
                     "weak": [], "resist": [],
                     "color": (255, 210, 90)}  # matches ui.GOLD
-        demons = self.demons  # fallen (0 HP) demons are listed too
+        demons = [d for d in self.demons if d.is_alive()]
         if not 1 <= idx <= len(demons):
             return None
         demon = demons[idx - 1]
@@ -143,22 +142,17 @@ class Party:
     def use_item(self, name, target="hero"):
         if self.items.get(name, 0) <= 0:
             return False, "No such item."
+        self.items[name] -= 1
         info = ITEMS.get(name, {"heal": 30})
         if target == "hero":
-            self.items[name] -= 1
             self.hp = min(self.max_hp, self.hp + info.get("heal", 0))
             self.mp = min(self.max_mp, self.mp + info.get("mp", 0))
             return True, f"Used {name} on Hero."
         # Demon target: a Demon object (by identity), or a demon name.
         # A name heals only the first match — never every same-name
-        # demon in the party. Resolved before the item is consumed:
-        # a fallen demon can't be helped by an item (only the
-        # healing spring revives), so refuse without spending it.
+        # demon in the party.
         demon = target if isinstance(target, Demon) else next(
             (d for d in self.demons if d.name == target), None)
-        if demon is not None and not demon.is_alive():
-            return False, f"{demon.name} has fallen."
-        self.items[name] -= 1
         if demon is not None:
             demon.heal(info.get("heal", 0))
             demon.mp = min(demon.max_mp, demon.mp + info.get("mp", 0))
@@ -176,12 +170,12 @@ class Party:
         """Release one recruited demon from the party (no fusion
         needed), freeing its slot so another demon can be
         recruited. idx uses the ally_info convention: 0 = Hero
-        (refused — the Hero can't be released), 1+ = recruited
-        demons in party order, fallen included. Returns the
-        released Demon, or None when refused / out of range."""
+        (refused — the Hero can't be released), 1+ = living
+        recruited demons in party order. Returns the released
+        Demon, or None when refused / out of range."""
         if idx < 1:
             return None
-        demons = self.demons
+        demons = [d for d in self.demons if d.is_alive()]
         if idx > len(demons):
             return None
         demon = demons[idx - 1]
@@ -202,7 +196,7 @@ class Party:
             return None
         a = next((d for d in self.demons if d.name == name_a), None)
         b = next((d for d in self.demons if d.name == name_b), None)
-        if not a or not b or a is b or not a.is_alive() or not b.is_alive():
+        if not a or not b or a is b:
             return None
         # No duplicates: fusion must not create a second copy of a
         # species already in the party (the two ingredients being
