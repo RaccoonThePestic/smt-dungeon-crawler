@@ -309,13 +309,24 @@ class Battle:
                             "target_id": id(target)})
         self._after_action()
 
-    def hero_item(self, item_name):
+    def hero_item(self, item_name, ally_idx=None):
+        """Hero uses an item. ally_idx picks who it is used on (0 = Hero,
+        1+ = demons in party order, same convention as Dia); with no
+        ally_idx it targets the Hero, as before."""
         if self.state != "menu":
             return
         if self.current_actor() != "Hero":
             self.log.append("It is not the Hero's turn.")
             return
-        ok, msg = self.party.use_item(item_name)
+        target = "hero"
+        if ally_idx is not None:
+            allies = self.living_allies()
+            if not 0 <= ally_idx < len(allies):
+                self.log.append("No such ally.")
+                return
+            ally = allies[ally_idx]
+            target = "hero" if ally is None else ally
+        ok, msg = self.party.use_item(item_name, target)
         self.log.append(msg)
         if ok:
             self._after_action()

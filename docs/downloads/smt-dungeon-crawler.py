@@ -66,7 +66,7 @@ SAVE_PATH = os.path.join(BASE_DIR, "save.json")
 EMBEDDED_DEMON_JSON = {'Jack Frost': {'attack': 11, 'color': [190, 225, 255], 'defense': 6, 'exp': 26, 'hp': 42, 'level': 4, 'macca': 35, 'mp': 22, 'resist': ['ice'], 'skills': ['Bufu', 'Dia'], 'sprite': 'jack_frost.png', 'talk': 'Hee-ho! Jack Frost is here, ho!', 'weak': ['fire']}, 'Mothman': {'attack': 13, 'color': [120, 100, 180], 'defense': 6, 'exp': 35, 'hp': 48, 'level': 5, 'macca': 40, 'mp': 15, 'resist': ['elec'], 'skills': ['Zio'], 'sprite': 'mothman.png', 'talk': 'The night is my domain, human.', 'weak': ['light']}, 'Pixie': {'attack': 8, 'color': [255, 170, 220], 'defense': 4, 'exp': 14, 'hp': 28, 'level': 2, 'macca': 22, 'mp': 18, 'resist': ['elec'], 'skills': ['Dia', 'Zio'], 'sprite': 'pixie.png', 'talk': "Hee-hee! I'm Pixie, fairy of the forest!", 'weak': ['fire']}}
 
 # Embedded copies of assets/maps/floor1-3.json.
-EMBEDDED_MAPS = [{'name': 'Floor 1', 'grid': ['##############', '#S...#......##', '#....#..C...##', '#.##...##...##', '#.#....#....##', '#.#.##.#.##.##', '#...#..#....##', '##..#..###..##', '#...#......C##', '#.#####.##..##', '#.....#...#.##', '#.C...#...#.##', '#.....#..D..##', '##############'], 'chests': [{'x': 8, 'y': 2, 'item': 'Medicine'}, {'x': 11, 'y': 8, 'item': 'Life Stone'}, {'x': 2, 'y': 11, 'item': 'Macca x80'}]}, {'name': 'Floor 2', 'grid': ['##############', '#S..#....#...#', '#...#..#.#.C.#', '#.###..#.#...#', '#.....#...#..#', '#.##..#.###..#', '#.#...#.#....#', '#.#.###.#.##.#', '#...#...#....#', '###.#.###.##.#', '#C..#.....#..#', '#.###.##..#..#', '#....#...#D..#', '##############'], 'chests': [{'x': 11, 'y': 2, 'item': 'Medicine'}, {'x': 1, 'y': 10, 'item': 'Bead'}]}, {'name': 'Floor 3', 'grid': ['##############', '#S...#......##', '#.##.#..##..##', '#....#..#..C##', '##.###..#...##', '#....#..##..##', '#.##...#...###', '#.#.##.#.#..##', '#.#....#.#..##', '#.######.#.###', '#C....#..#..##', '#.##..#..#B.##', '#....#...#..##', '##############'], 'chests': [{'x': 11, 'y': 3, 'item': 'Bead'}, {'x': 1, 'y': 10, 'item': 'Life Stone'}]}]
+EMBEDDED_MAPS = [{'name': 'Floor 1', 'grid': ['##############', '#S...#......##', '#....#..C...##', '#.##...##...##', '#.#....#....##', '#.#.##.#.##.##', '#...#..#....##', '##..#..###..##', '#...#......C##', '#.#####.##..##', '#.....#...#.##', '#.C...#...#.##', '#.....#..D..##', '##############'], 'chests': [{'x': 8, 'y': 2, 'item': 'Medicine'}, {'x': 11, 'y': 8, 'item': 'Life Stone'}, {'x': 2, 'y': 11, 'item': 'Macca x80'}]}, {'name': 'Floor 2', 'grid': ['##############', '#S..#....#...#', '#...#..#.#.C.#', '#.###..#.#...#', '#.....#...#..#', '#.##..#.###..#', '#.#...#.#....#', '#.#.###.#.##.#', '#...#...#....#', '###.#.###.##.#', '#C..#.....#..#', '#.###.##..#..#', '#....#...#D..#', '##############'], 'chests': [{'x': 11, 'y': 2, 'item': 'Chakra Drop'}, {'x': 1, 'y': 10, 'item': 'Bead'}]}, {'name': 'Floor 3', 'grid': ['##############', '#S...#......##', '#.##.#..##..##', '#....#..#..C##', '##.###..#...##', '#....#..##..##', '#.##...#...###', '#.#.##.#.#..##', '#.#....#.#..##', '#.######.#.###', '#C....#..#..##', '#.##..#..#B.##', '#....#...#..##', '##############'], 'chests': [{'x': 11, 'y': 3, 'item': 'Bead'}, {'x': 1, 'y': 10, 'item': 'Life Stone'}]}]
 
 # =====================================================================
 # SECTION 1 — synthesised starter audio (runtime, in memory)
@@ -713,7 +713,7 @@ BUILTIN_MAPS = [FLOOR1, FLOOR2, FLOOR3]
 # (x, y) chest contents per floor, matching the 'C' tiles above.
 BUILTIN_CHESTS = [
     [{"x": 8, "y": 2, "item": "Medicine"}, {"x": 11, "y": 8, "item": "Life Stone"}, {"x": 2, "y": 11, "item": "Macca x80"}],
-    [{"x": 11, "y": 2, "item": "Medicine"}, {"x": 1, "y": 10, "item": "Bead"}],
+    [{"x": 11, "y": 2, "item": "Chakra Drop"}, {"x": 1, "y": 10, "item": "Bead"}],
     [{"x": 11, "y": 3, "item": "Bead"}, {"x": 1, "y": 10, "item": "Life Stone"}],
 ]
 
@@ -857,11 +857,16 @@ class Party:
         if target == "hero":
             self.hp = min(self.max_hp, self.hp + info.get("heal", 0))
             self.mp = min(self.max_mp, self.mp + info.get("mp", 0))
-        else:
-            for d in self.demons:
-                if d.name == target:
-                    d.heal(info.get("heal", 0))
-                    d.mp = min(d.max_mp, d.mp + info.get("mp", 0))
+            return True, f"Used {name} on Hero."
+        # Demon target: a Demon object (by identity), or a demon name.
+        # A name heals only the first match — never every same-name
+        # demon in the party.
+        demon = target if isinstance(target, Demon) else next(
+            (d for d in self.demons if d.name == target), None)
+        if demon is not None:
+            demon.heal(info.get("heal", 0))
+            demon.mp = min(demon.max_mp, demon.mp + info.get("mp", 0))
+            return True, f"Used {name} on {demon.name}."
         return True, f"Used {name}."
 
     def recruit(self, demon):
@@ -1233,13 +1238,24 @@ class Battle:
                             "target_id": id(target)})
         self._after_action()
 
-    def hero_item(self, item_name):
+    def hero_item(self, item_name, ally_idx=None):
+        """Hero uses an item. ally_idx picks who it is used on (0 = Hero,
+        1+ = demons in party order, same convention as Dia); with no
+        ally_idx it targets the Hero, as before."""
         if self.state != "menu":
             return
         if self.current_actor() != "Hero":
             self.log.append("It is not the Hero's turn.")
             return
-        ok, msg = self.party.use_item(item_name)
+        target = "hero"
+        if ally_idx is not None:
+            allies = self.living_allies()
+            if not 0 <= ally_idx < len(allies):
+                self.log.append("No such ally.")
+                return
+            ally = allies[ally_idx]
+            target = "hero" if ally is None else ally
+        ok, msg = self.party.use_item(item_name, target)
         self.log.append(msg)
         if ok:
             self._after_action()
@@ -2119,10 +2135,12 @@ class Game:
         self.log_lines = ["You enter the dungeon. Find the stairs down..."]
         self.battle = None
         self.battle_menu_idx = 0
-        self.submenu = None  # None, 'skill', 'talk', 'item', 'heal'
+        self.submenu = None  # None, 'skill', 'talk', 'item', 'heal', 'use_on'
         self.sub_idx = 0
         self.pending_skill = None  # skill waiting on an ally pick (Dia)
         self.skill_sub_idx = 0  # skill-submenu position to return to from 'heal'
+        self.pending_item = None  # item waiting on an ally pick
+        self.item_sub_idx = 0  # item-submenu position to return to from 'use_on'
         self.fusion_idx = 0
         self.fusion_selected = []
         self.screen = None
@@ -2182,6 +2200,7 @@ class Game:
         self.state = "battle"
         self.submenu = None
         self.pending_skill = None
+        self.pending_item = None
         self.battle_menu_idx = 0
         self.fx = []
         self._enemy_screen_pos = {}
@@ -2194,6 +2213,7 @@ class Game:
         self.state = "battle"
         self.submenu = None
         self.pending_skill = None
+        self.pending_item = None
         self.battle_menu_idx = 0
         self.fx = []
         self._enemy_screen_pos = {}
@@ -2303,13 +2323,25 @@ class Game:
             return ["(no skills)"]
         return [f"{s} ({SKILLS[s]['cost']} MP)" for s in skills]
 
-    def _ally_target_options(self):
-        """Labels for the 'heal whom?' picker: Hero + living demons."""
-        labels = [f"Hero  {self.party.hp}/{self.party.max_hp} HP"]
-        for d in self.party.demons:
-            if d.is_alive():
-                labels.append(f"{d.name}  {d.hp}/{d.max_hp} HP")
+    def _ally_target_options(self, stat="hp"):
+        """Labels for the ally picker: Hero + living demons, with HP
+        (heals) or MP (Chakra Drop) shown."""
+        if stat == "mp":
+            labels = [f"Hero  {self.party.mp}/{self.party.max_mp} MP"]
+            for d in self.party.demons:
+                if d.is_alive():
+                    labels.append(f"{d.name}  {d.mp}/{d.max_mp} MP")
+        else:
+            labels = [f"Hero  {self.party.hp}/{self.party.max_hp} HP"]
+            for d in self.party.demons:
+                if d.is_alive():
+                    labels.append(f"{d.name}  {d.hp}/{d.max_hp} HP")
         return labels
+
+    def _item_picker_stat(self):
+        """HP rows for heal items, MP rows for MP items (Chakra Drop)."""
+        info = ITEMS.get(self.pending_item or "", {})
+        return "mp" if info.get("mp") else "hp"
 
     def _handle_battle_key(self, key):
         b = self.battle
@@ -2364,6 +2396,8 @@ class Game:
             options = TALK_MENU
         elif self.submenu == "heal":
             options = self._ally_target_options()
+        elif self.submenu == "use_on":
+            options = self._ally_target_options(self._item_picker_stat())
         else:
             options = [k for k, v in self.party.items.items() if v > 0] or ["(no items)"]
         if key == pygame.K_UP:
@@ -2376,6 +2410,11 @@ class Game:
                 self.submenu = "skill"
                 self.sub_idx = self.skill_sub_idx
                 self.pending_skill = None
+            elif self.submenu == "use_on":
+                # Back to the item list, on the item we were picking for.
+                self.submenu = "item"
+                self.sub_idx = self.item_sub_idx
+                self.pending_item = None
             else:
                 self.submenu = None
         elif key == pygame.K_RETURN:
@@ -2402,7 +2441,17 @@ class Game:
             elif self.submenu == "talk":
                 mapping = {"Be friendly": "friendly", "Offer 20 Macca": "gift", "Threaten": "threaten"}
                 b.talk(mapping[choice], b.target_idx)
+            elif self.submenu == "use_on":
+                b.hero_item(self.pending_item, ally_idx=self.sub_idx)
+                self.pending_item = None
             elif self.submenu == "item" and choice != "(no items)":
+                if any(d.is_alive() for d in self.party.demons):
+                    # Pick who the item is used on first.
+                    self.pending_item = choice
+                    self.item_sub_idx = self.sub_idx
+                    self.submenu = "use_on"
+                    self.sub_idx = 0
+                    return
                 b.hero_item(choice)
             self.submenu = None
             if b.state == "menu":
@@ -2746,13 +2795,15 @@ class Game:
                 actor = b.current_actor()
                 if self.submenu == "heal":
                     prompt = f"Heal whom with {self.pending_skill}?"
+                elif self.submenu == "use_on":
+                    prompt = f"Use {self.pending_item} on whom?"
                 elif actor == "Hero":
                     prompt = "What will you do?"
                 else:
                     guard = " [GUARDING]" if getattr(actor, "guarding", False) else ""
                     prompt = f"{actor.name}'s turn — what will you do?{guard}"
                 draw_text(surface, prompt, 16, 266, WHITE, 18)
-                if target is not None and self.submenu != "heal":
+                if target is not None and self.submenu not in ("heal", "use_on"):
                     draw_text(surface, f"Target: {target.name}  (Up/Down to change)",
                               640, 267, CYAN, 16)
             if not ended:
@@ -2768,6 +2819,8 @@ class Game:
                         options = TALK_MENU
                     elif self.submenu == "heal":
                         options = self._ally_target_options()
+                    elif self.submenu == "use_on":
+                        options = self._ally_target_options(self._item_picker_stat())
                     else:
                         options = [k for k, v in self.party.items.items() if v > 0] or ["(no items)"]
                     draw_panel(surface, pygame.Rect(8, 290, 340, 130))

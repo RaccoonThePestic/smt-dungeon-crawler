@@ -73,11 +73,16 @@ class Party:
         if target == "hero":
             self.hp = min(self.max_hp, self.hp + info.get("heal", 0))
             self.mp = min(self.max_mp, self.mp + info.get("mp", 0))
-        else:
-            for d in self.demons:
-                if d.name == target:
-                    d.heal(info.get("heal", 0))
-                    d.mp = min(d.max_mp, d.mp + info.get("mp", 0))
+            return True, f"Used {name} on Hero."
+        # Demon target: a Demon object (by identity), or a demon name.
+        # A name heals only the first match — never every same-name
+        # demon in the party.
+        demon = target if isinstance(target, Demon) else next(
+            (d for d in self.demons if d.name == target), None)
+        if demon is not None:
+            demon.heal(info.get("heal", 0))
+            demon.mp = min(demon.max_mp, demon.mp + info.get("mp", 0))
+            return True, f"Used {name} on {demon.name}."
         return True, f"Used {name}."
 
     def recruit(self, demon):

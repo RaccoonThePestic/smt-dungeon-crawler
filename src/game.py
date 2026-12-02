@@ -18,7 +18,7 @@ from .audio import AudioManager
 from .battle import Battle, roll_encounter, skill_needs_ally_target
 from .demon import Demon, SKILLS, merged_demon_defs
 from .map import FloorMap
-from .party import Party
+from .party import ITEMS, Party
 from .player import Player
 from .raycaster import Raycaster
 from .ui import (draw_automap, draw_command_row, draw_log, draw_menu,
@@ -104,10 +104,12 @@ class Game:
         self.log_lines = ["You enter the dungeon. Find the stairs down..."]
         self.battle = None
         self.battle_menu_idx = 0
-        self.submenu = None  # None, 'skill', 'talk', 'item', 'heal'
+        self.submenu = None  # None, 'skill', 'talk', 'item', 'heal', 'use_on'
         self.sub_idx = 0
         self.pending_skill = None  # skill waiting on an ally pick (Dia)
         self.skill_sub_idx = 0  # skill-submenu position to return to from 'heal'
+        self.pending_item = None  # item waiting on an ally pick
+        self.item_sub_idx = 0  # item-submenu position to return to from 'use_on'
         self.fusion_idx = 0
         self.fusion_selected = []
         self.screen = None
@@ -167,6 +169,7 @@ class Game:
         self.state = "battle"
         self.submenu = None
         self.pending_skill = None
+        self.pending_item = None
         self.battle_menu_idx = 0
         self.fx = []
         self._enemy_screen_pos = {}
@@ -179,6 +182,7 @@ class Game:
         self.state = "battle"
         self.submenu = None
         self.pending_skill = None
+        self.pending_item = None
         self.battle_menu_idx = 0
         self.fx = []
         self._enemy_screen_pos = {}
@@ -290,13 +294,25 @@ class Game:
             return ["(no skills)"]
         return [f"{s} ({SKILLS[s]['cost']} MP)" for s in skills]
 
-    def _ally_target_options(self):
-        """Labels for the 'heal whom?' picker: Hero + living demons."""
-        labels = [f"Hero  {self.party.hp}/{self.party.max_hp} HP"]
-        for d in self.party.demons:
-            if d.is_alive():
-                labels.append(f"{d.name}  {d.hp}/{d.max_hp} HP")
+    def _ally_target_options(self, stat="hp"):
+        """Labels for the ally picker: Hero + living demons, with HP
+        (heals) or MP (Chakra Drop) shown."""
+        if stat == "mp":
+            labels = [f"Hero  {self.party.mp}/{self.party.max_mp} MP"]
+            for d in self.party.demons:
+                if d.is_alive():
+                    labels.append(f"{d.name}  {d.mp}/{d.max_mp} MP")
+        else:
+            labels = [f"Hero  {self.party.hp}/{self.party.max_hp} HP"]
+            for d in self.party.demons:
+                if d.is_alive():
+                    labels.append(f"{d.name}  {d.hp}/{d.max_hp} HP")
         return labels
+
+    def _item_picker_stat(self):
+        """HP rows for heal items, MP rows for MP items (Chakra Drop)."""
+        info = ITEMS.get(self.pending_item or "", {})
+        return "mp" if info.get("mp") else "hp"
 
     def _handle_battle_key(self, key):
         b = self.battle
@@ -351,6 +367,8 @@ class Game:
             options = TALK_MENU
         elif self.submenu == "heal":
             options = self._ally_target_options()
+        elif self.submenu == "use_on":
+            options = self._ally_target_options(self._item_picker_stat())
         else:
             options = [k for k, v in self.party.items.items() if v > 0] or ["(no items)"]
         if key == pygame.K_UP:
@@ -363,6 +381,11 @@ class Game:
                 self.submenu = "skill"
                 self.sub_idx = self.skill_sub_idx
                 self.pending_skill = None
+            elif self.submenu == "use_on":
+                # Back to the item list, on the item we were picking for.
+                self.submenu = "item"
+                self.sub_idx = self.item_sub_idx
+                self.pending_item = None
             else:
                 self.submenu = None
         elif key == pygame.K_RETURN:
@@ -389,7 +412,17 @@ class Game:
             elif self.submenu == "talk":
                 mapping = {"Be friendly": "friendly", "Offer 20 Macca": "gift", "Threaten": "threaten"}
                 b.talk(mapping[choice], b.target_idx)
+            elif self.submenu == "use_on":
+                b.hero_item(self.pending_item, ally_idx=self.sub_idx)
+                self.pending_item = None
             elif self.submenu == "item" and choice != "(no items)":
+                if any(d.is_alive() for d in self.party.demons):
+                    # Pick who the item is used on first.
+                    self.pending_item = choice
+                    self.item_sub_idx = self.sub_idx
+                    self.submenu = "use_on"
+                    self.sub_idx = 0
+                    return
                 b.hero_item(choice)
             self.submenu = None
             if b.state == "menu":
@@ -733,13 +766,15 @@ class Game:
                 actor = b.current_actor()
                 if self.submenu == "heal":
                     prompt = f"Heal whom with {self.pending_skill}?"
+                elif self.submenu == "use_on":
+                    prompt = f"Use {self.pending_item} on whom?"
                 elif actor == "Hero":
                     prompt = "What will you do?"
                 else:
                     guard = " [GUARDING]" if getattr(actor, "guarding", False) else ""
                     prompt = f"{actor.name}'s turn — what will you do?{guard}"
                 draw_text(surface, prompt, 16, 266, WHITE, 18)
-                if target is not None and self.submenu != "heal":
+                if target is not None and self.submenu not in ("heal", "use_on"):
                     draw_text(surface, f"Target: {target.name}  (Up/Down to change)",
                               640, 267, CYAN, 16)
             if not ended:
@@ -755,6 +790,8 @@ class Game:
                         options = TALK_MENU
                     elif self.submenu == "heal":
                         options = self._ally_target_options()
+                    elif self.submenu == "use_on":
+                        options = self._ally_target_options(self._item_picker_stat())
                     else:
                         options = [k for k, v in self.party.items.items() if v > 0] or ["(no items)"]
                     draw_panel(surface, pygame.Rect(8, 290, 340, 130))

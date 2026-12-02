@@ -29,8 +29,8 @@ from src.assets import AssetManager  # noqa: E402
 from src.battle import Battle, roll_encounter  # noqa: E402
 from src.demon import Demon, merged_demon_defs  # noqa: E402
 from src.game import Game  # noqa: E402
-from src.map import FloorMap  # noqa: E402
-from src.party import Party  # noqa: E402
+from src.map import BUILTIN_CHESTS, FloorMap  # noqa: E402
+from src.party import ITEMS, Party  # noqa: E402
 
 
 class SmokeTest(unittest.TestCase):
@@ -397,6 +397,173 @@ class SmokeTest(unittest.TestCase):
         self.assertIsNone(game.pending_skill)
         # The Hero still has their turn and can pick something else.
         self.assertEqual(game.battle.current_actor_name(), "Hero")
+
+    def test_item_heals_chosen_demon(self):
+        party = Party()
+        pixie = Demon("Pixie")
+        party.recruit(pixie)
+        battle = Battle(party, [Demon("Slime")], rng=random.Random(2))
+        party.hp = 20            # Hero hurt
+        pixie.hp = 5             # Pixie hurt worse
+        meds_before = party.items["Medicine"]
+        battle.hero_item("Medicine", ally_idx=1)  # heal Pixie, not the Hero
+        self.assertEqual(party.hp, 20)
+        self.assertEqual(pixie.hp, min(pixie.max_hp, 5 + 40))
+        self.assertEqual(party.items["Medicine"], meds_before - 1)
+        # Next actor is Pixie: the Hero's turn ended.
+        self.assertEqual(battle.current_actor_name(), "Pixie")
+        self.assertIn("Used Medicine on Pixie.", battle.log)
+
+    def test_item_default_heals_hero(self):
+        party = Party()
+        party.recruit(Demon("Pixie"))  # so the enemy turn hasn't run yet
+        battle = Battle(party, [Demon("Slime")], rng=random.Random(2))
+        party.hp = 10
+        battle.hero_item("Medicine")  # no ally_idx: Hero, as before
+        self.assertEqual(party.hp, 50)
+        self.assertIn("Used Medicine on Hero.", battle.log)
+
+    def test_chakra_drop_restores_demon_mp(self):
+        party = Party()
+        pixie = Demon("Pixie")
+        party.recruit(pixie)
+        party.items["Chakra Drop"] = 2
+        battle = Battle(party, [Demon("Slime")], rng=random.Random(2))
+        pixie.mp = 3
+        battle.hero_item("Chakra Drop", ally_idx=1)
+        self.assertEqual(pixie.mp, min(pixie.max_mp, 3 + 20))
+        # Second use is capped at max MP (Pixie defends to get the
+        # turn back to the Hero).
+        battle.demon_defend(pixie)
+        pixie.mp = pixie.max_mp - 5
+        battle.hero_item("Chakra Drop", ally_idx=1)
+        self.assertEqual(pixie.mp, pixie.max_mp)
+
+    def test_item_heals_only_chosen_same_name_demon(self):
+        # Two demons with the same name: the item must heal only the
+        # chosen one (use_item used to heal every same-name demon).
+        party = Party()
+        first = Demon("Pixie")
+        second = Demon("Pixie")
+        party.recruit(first)
+        party.recruit(second)
+        battle = Battle(party, [Demon("Slime")], rng=random.Random(2))
+        first.hp = 5
+        second.hp = 5
+        battle.hero_item("Medicine", ally_idx=2)  # the second Pixie
+        self.assertEqual(first.hp, 5)
+        self.assertEqual(second.hp, min(second.max_hp, 5 + 40))
+
+    def test_every_item_obtainable(self):
+        # Every ITEMS entry must be findable: a starting item or in
+        # some floor's chest. (Chakra Drop used to be defined but
+        # unobtainable; it is now Floor 2's (11, 2) chest.)
+        obtainable = set(Party().items)
+        for floor_chests in BUILTIN_CHESTS:
+            obtainable.update(c["item"] for c in floor_chests)
+        for name in ITEMS:
+            self.assertIn(name, obtainable, name)
+        self.assertEqual(BUILTIN_CHESTS[1][0]["item"], "Chakra Drop")
+
+    def test_item_target_picker_ui(self):
+        # Hero -> ITEM -> Medicine opens the "use on whom?" picker;
+        # picking Pixie heals her and advances to her turn.
+        game = Game(rng=random.Random(1))
+        game.handle_key(pygame.K_RETURN)
+        pixie = Demon("Pixie")
+        game.party.recruit(pixie)
+        game.party.hp = 20
+        pixie.hp = 5
+        game.start_battle([Demon("Slime"), Demon("Slime")])
+        self.assertEqual(game.battle.current_actor_name(), "Hero")
+        # BATTLE_MENU = [FIGHT, SKILL, TALK, ITEM, FLEE]: 3 Rights to ITEM.
+        for _ in range(3):
+            game.handle_key(pygame.K_RIGHT)
+        game.handle_key(pygame.K_RETURN)  # open item submenu
+        self.assertEqual(game.submenu, "item")
+        game.handle_key(pygame.K_RETURN)  # Medicine (first item)
+        self.assertEqual(game.submenu, "use_on")
+        self.assertEqual(game.pending_item, "Medicine")
+        surf = pygame.Surface((960, 540))
+        game.render(surf)  # picker renders
+        game.handle_key(pygame.K_DOWN)  # Hero -> Pixie
+        game.handle_key(pygame.K_RETURN)
+        self.assertIsNone(game.submenu)
+        self.assertIsNone(game.pending_item)
+        self.assertEqual(pixie.hp, min(pixie.max_hp, 5 + 40))
+        self.assertEqual(game.party.hp, 20)
+        self.assertEqual(game.battle.current_actor_name(), "Pixie")
+        game.render(surf)  # demon turn renders fine after the heal
+
+    def test_item_picker_escape_goes_back_to_items(self):
+        game = Game(rng=random.Random(1))
+        game.handle_key(pygame.K_RETURN)
+        game.party.recruit(Demon("Pixie"))
+        game.start_battle([Demon("Slime")])
+        for _ in range(3):
+            game.handle_key(pygame.K_RIGHT)
+        game.handle_key(pygame.K_RETURN)
+        game.handle_key(pygame.K_RETURN)  # Medicine -> picker
+        self.assertEqual(game.submenu, "use_on")
+        game.handle_key(pygame.K_ESCAPE)
+        self.assertEqual(game.submenu, "item")
+        self.assertIsNone(game.pending_item)
+        # The Hero still has their turn and the item was not spent.
+        self.assertEqual(game.battle.current_actor_name(), "Hero")
+        self.assertEqual(game.party.items["Medicine"], 2)
+
+    def test_item_without_demons_applies_to_hero(self):
+        # No recruited demons: ITEM applies to the Hero directly,
+        # no picker.
+        game = Game(rng=random.Random(1))
+        game.handle_key(pygame.K_RETURN)
+        game.party.hp = 10
+        game.start_battle([Demon("Slime")])
+        for _ in range(3):
+            game.handle_key(pygame.K_RIGHT)
+        game.handle_key(pygame.K_RETURN)
+        self.assertEqual(game.submenu, "item")
+        game.handle_key(pygame.K_RETURN)  # Medicine, straight onto the Hero
+        self.assertIsNone(game.submenu)
+        # Hero healed 10 -> 50; the enemy turn then ran (no demons),
+        # so allow for the Slime's hit.
+        self.assertGreater(game.party.hp, 10)
+        self.assertLessEqual(game.party.hp, 50)
+
+    def test_item_picker_shows_mp_for_chakra_drop(self):
+        game = Game(rng=random.Random(1))
+        game.handle_key(pygame.K_RETURN)
+        pixie = Demon("Pixie")
+        game.party.recruit(pixie)
+        pixie.mp = 3
+        game.start_battle([Demon("Slime")])
+        game.pending_item = "Chakra Drop"
+        self.assertEqual(game._item_picker_stat(), "mp")
+        rows = game._ally_target_options(game._item_picker_stat())
+        self.assertIn("MP", rows[1])
+        self.assertIn("3/", rows[1])
+        game.pending_item = "Medicine"
+        self.assertEqual(game._item_picker_stat(), "hp")
+        self.assertIn("HP", game._ally_target_options()[1])
+
+    def test_item_picker_works_in_boss_fight(self):
+        game = Game(rng=random.Random(1))
+        game.handle_key(pygame.K_RETURN)
+        pixie = Demon("Pixie")
+        game.party.recruit(pixie)
+        pixie.hp = 5
+        game.start_boss_battle()
+        # Boss menu is [FIGHT, SKILL, ITEM]: 2 Rights to ITEM.
+        game.handle_key(pygame.K_RIGHT)
+        game.handle_key(pygame.K_RIGHT)
+        game.handle_key(pygame.K_RETURN)
+        self.assertEqual(game.submenu, "item")
+        game.handle_key(pygame.K_RETURN)  # Medicine -> picker
+        self.assertEqual(game.submenu, "use_on")
+        game.handle_key(pygame.K_DOWN)  # Hero -> Pixie
+        game.handle_key(pygame.K_RETURN)
+        self.assertEqual(pixie.hp, min(pixie.max_hp, 5 + 40))
+        self.assertEqual(game.battle.current_actor_name(), "Pixie")
 
     def test_party_slots(self):
         from src.ui import party_slots
