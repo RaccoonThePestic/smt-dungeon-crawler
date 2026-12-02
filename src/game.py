@@ -227,6 +227,7 @@ class Game:
         self.heal_idx = 0  # selected entry on the healing-spring menu
         self.levelup_idx = 0  # selected stat on the level-up screen
         self.status_idx = 0  # selected ally on the status screen
+        self.status_confirm_release = False  # release prompt open?
         self.screen = None
         self.clock = None
         self.fx = []  # active battle animation effects (see _spawn_fx)
@@ -428,6 +429,7 @@ class Game:
         elif key == pygame.K_TAB:
             self.state = "status"
             self.status_idx = 0
+            self.status_confirm_release = False
             return
         elif key == pygame.K_f:
             if len(self.party.demons) >= 2:
@@ -743,7 +745,20 @@ class Game:
 
     def _handle_status_key(self, key):
         """Ally status screen: Up/Down picks an ally (wrapping),
-        Tab/Esc closes back to explore."""
+        Tab/Esc closes back to explore. DEL on a demon opens a
+        release confirmation (ENTER releases it, freeing its party
+        slot; ESC cancels). The Hero can't be released."""
+        if self.status_confirm_release:
+            if key == pygame.K_RETURN:
+                released = self.party.release(self.status_idx)
+                if released is not None:
+                    self.log_lines.append(f"{released.name} was released.")
+                self.status_idx = min(self.status_idx,
+                                      self.party.ally_count() - 1)
+                self.status_confirm_release = False
+            elif key in (pygame.K_ESCAPE, pygame.K_TAB):
+                self.status_confirm_release = False
+            return
         if key in (pygame.K_TAB, pygame.K_ESCAPE):
             self.state = "explore"
             return
@@ -752,6 +767,11 @@ class Game:
             self.status_idx = (self.status_idx - 1) % count
         elif key == pygame.K_DOWN:
             self.status_idx = (self.status_idx + 1) % count
+        elif key == pygame.K_DELETE:
+            if self.status_idx >= 1:
+                self.status_confirm_release = True
+            else:
+                self.log_lines.append("You can't release the Hero.")
 
     # -- battle fx (attack animations) ------------------------------------
     # Cosmetic overlay effects only: actions resolve immediately and
@@ -1060,7 +1080,8 @@ class Game:
         if self.state == "status":
             # Ally status screen over the dungeon view, same backdrop.
             draw_status_screen(surface, self.party, self.status_idx,
-                               x=60, y=40, w=840, h=420)
+                               x=60, y=40, w=840, h=420,
+                               confirm_release=self.status_confirm_release)
         if self.state == "heal":
             # Healing-spring menu over the dungeon view, same backdrop.
             draw_heal_menu(surface, self.party,
@@ -1190,7 +1211,10 @@ class Game:
                     else:
                         options = [k for k, v in self.party.items.items() if v > 0] or ["(no items)"]
                     draw_panel(surface, pygame.Rect(8, 290, 340, 130))
-                    draw_menu(surface, options, self.sub_idx, 24, 298, size=19)
+                    # Six ally-picker rows (Hero + 5 demons) need a
+                    # smaller font to stay inside the 130px panel.
+                    draw_menu(surface, options, self.sub_idx, 24, 298,
+                              size=19 if len(options) <= 5 else 15)
                 else:
                     draw_log(surface, b.log, x=8, y=290, w=944)
             # Party grid across the bottom, current actor highlighted.

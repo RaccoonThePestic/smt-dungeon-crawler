@@ -32,7 +32,7 @@ def draw_menu(surface, items, selected, x, y, size=22):
         draw_text(surface, prefix + item, x, y + i * (size + 6), color, size)
 
 
-PARTY_SLOTS = 6  # Hero + up to 4 demons + 1 spare, a 3x2 grid
+PARTY_SLOTS = 6  # Hero + up to 5 demons, a 3x2 grid
 
 HP_BAR_BG = (70, 12, 16)
 HP_BAR_FILL = (255, 80, 40)
@@ -289,7 +289,8 @@ def draw_heal_menu(surface, party, cost, selected, x, y, w):
     draw_text(surface, "Up/Down choose · ENTER confirm · ESC leave",
               x + 16, y + height - 26, DIM, 16)
 
-def draw_status_screen(surface, party, selected, x, y, w, h):
+def draw_status_screen(surface, party, selected, x, y, w, h,
+                       confirm_release=False):
     """Ally status screen: the party list on the left (Hero first,
     then recruited demons in party order, each with HP/MP bars) and
     a detail panel for the selected ally on the right — level,
@@ -301,7 +302,9 @@ def draw_status_screen(surface, party, selected, x, y, w, h):
     count = party.ally_count()
     selected = max(0, min(selected, count - 1))
     list_w = 300
-    row_h = 64
+    # Six allies (Hero + 5 demons) need tighter rows to fit the
+    # panel above the hint line; five or fewer keep the roomy 64px.
+    row_h = min(64, (h - 84) // max(1, count))
     for i in range(count):
         info = party.ally_info(i)
         row_y = y + 48 + i * row_h
@@ -357,6 +360,18 @@ def draw_status_screen(surface, party, selected, x, y, w, h):
     line_y += 24
     draw_text(surface, f"Resist: {', '.join(info['resist']) or 'None'}",
               dx + 16, line_y, WHITE, 19)
-    draw_text(surface, "Up/Down select ally · TAB/ESC close",
+    draw_text(surface, "Up/Down select ally · DEL release · TAB/ESC close",
               x + 16, y + h - 28, DIM, 16)
+    if confirm_release:
+        # Confirmation prompt over the status screen: releasing a
+        # demon is permanent, so it takes a deliberate ENTER.
+        prompt_w, prompt_h = 420, 110
+        px, py = x + (w - prompt_w) // 2, y + (h - prompt_h) // 2
+        draw_panel(surface, pygame.Rect(px, py, prompt_w, prompt_h))
+        draw_text(surface, f"Release {info['name']}?",
+                  px + 20, py + 16, GOLD, 24)
+        draw_text(surface, "It will leave your party for good.",
+                  px + 20, py + 50, WHITE, 18)
+        draw_text(surface, "ENTER release · ESC cancel",
+                  px + 20, py + prompt_h - 30, DIM, 16)
 

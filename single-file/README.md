@@ -33,7 +33,7 @@ runs on its own from any folder.
   Skills: Agi, Bufu, Zio, Hama, Mudo, Dia, Media, with 2× weaknesses
   and 0.5× resistances.
 - **Demon negotiation:** talk to demons — be friendly, offer 20 Macca,
-  or threaten to extort Macca. Mood ≥ 2 recruits them (max 4 in party).
+  or threaten to extort Macca. Mood ≥ 2 recruits them (max 5 in party).
 - **Fusion:** press F — Pixie + Jack Frost → Pyro Jack, Pixie + Kodama →
   High Pixie, and more.
 - **Progression:** EXP and levelling (new skills at Lv. 3/5/7), Macca,
@@ -46,7 +46,7 @@ runs on its own from any folder.
 
 | Context | Keys |
 |---|---|
-| Explore | W/S forward/back, A/D turn 90°, Q/E strafe, M automap, F fusion, Tab ally status, F5 save, F9 load, Esc quit |
+| Explore | W/S forward/back, A/D turn 90°, Q/E strafe, M automap, F fusion, Tab ally status (Del releases a demon), F5 save, F9 load, Esc quit |
 | Battle | Left/Right choose command, Up/Down choose target, Enter confirm, Esc close submenu |
 | Battle (submenu) | Up/Down choose, Enter confirm, Esc back |
 

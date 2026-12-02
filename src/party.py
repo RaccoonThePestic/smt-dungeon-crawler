@@ -29,7 +29,7 @@ STAT_POINT_LABELS = {"attack": "Attack", "defense": "Defense",
 
 
 class Party:
-    MAX_DEMONS = 4
+    MAX_DEMONS = 5
 
     def __init__(self):
         self.hero_name = "Hero"
@@ -165,6 +165,22 @@ class Party:
             return False
         self.demons.append(demon)
         return True
+
+    def release(self, idx):
+        """Release one recruited demon from the party (no fusion
+        needed), freeing its slot so another demon can be
+        recruited. idx uses the ally_info convention: 0 = Hero
+        (refused — the Hero can't be released), 1+ = living
+        recruited demons in party order. Returns the released
+        Demon, or None when refused / out of range."""
+        if idx < 1:
+            return None
+        demons = [d for d in self.demons if d.is_alive()]
+        if idx > len(demons):
+            return None
+        demon = demons[idx - 1]
+        self.demons.remove(demon)
+        return demon
 
     def fuse(self, name_a, name_b, data=None):
         """Combine two party demons into a stronger one, or None.

@@ -49,7 +49,7 @@ Tested with Python 3.12 and pygame 2.6.1.
 | Q / E | Strafe left / right |
 | M | Toggle automap |
 | F | Demon fusion (needs 2+ demons) |
-| Tab | Ally status screen (stats, skills, affinities) |
+| Tab | Ally status screen (stats, skills, affinities; Del releases the selected demon) |
 | F5 / F9 | Save / load (`save.json`) |
 | Enter / Space | Confirm |
 | Esc | Back / quit (in exploration) |
@@ -378,6 +378,9 @@ pip install pygbag
 # staging folder's name becomes the .apk name, so keep it stable):
 mkdir -p /tmp/smt-dungeon-crawler
 cp single-file/smt-dungeon-crawler.py /tmp/smt-dungeon-crawler/main.py
+# Stage user assets too (custom sprites etc. under single-file/assets/;
+# everything else falls back to the game's built-ins):
+cp -r single-file/assets /tmp/smt-dungeon-crawler/
 python -m pygbag --build --title "SMT-style Dungeon Crawler" \
     --package smt-dungeon-crawler /tmp/smt-dungeon-crawler
 cp /tmp/smt-dungeon-crawler/build/web/index.html \

@@ -196,7 +196,7 @@ def draw_menu(surface, items, selected, x, y, size=22):
         draw_text(surface, prefix + item, x, y + i * (size + 6), color, size)
 
 
-PARTY_SLOTS = 6  # Hero + up to 4 demons + 1 spare, a 3x2 grid
+PARTY_SLOTS = 6  # Hero + up to 5 demons, a 3x2 grid
 
 HP_BAR_BG = (70, 12, 16)
 HP_BAR_FILL = (255, 80, 40)
@@ -453,7 +453,8 @@ def draw_heal_menu(surface, party, cost, selected, x, y, w):
     draw_text(surface, "Up/Down choose · ENTER confirm · ESC leave",
               x + 16, y + height - 26, DIM, 16)
 
-def draw_status_screen(surface, party, selected, x, y, w, h):
+def draw_status_screen(surface, party, selected, x, y, w, h,
+                       confirm_release=False):
     """Ally status screen: the party list on the left (Hero first,
     then recruited demons in party order, each with HP/MP bars) and
     a detail panel for the selected ally on the right — level,
@@ -465,7 +466,9 @@ def draw_status_screen(surface, party, selected, x, y, w, h):
     count = party.ally_count()
     selected = max(0, min(selected, count - 1))
     list_w = 300
-    row_h = 64
+    # Six allies (Hero + 5 demons) need tighter rows to fit the
+    # panel above the hint line; five or fewer keep the roomy 64px.
+    row_h = min(64, (h - 84) // max(1, count))
     for i in range(count):
         info = party.ally_info(i)
         row_y = y + 48 + i * row_h
@@ -521,8 +524,20 @@ def draw_status_screen(surface, party, selected, x, y, w, h):
     line_y += 24
     draw_text(surface, f"Resist: {', '.join(info['resist']) or 'None'}",
               dx + 16, line_y, WHITE, 19)
-    draw_text(surface, "Up/Down select ally · TAB/ESC close",
+    draw_text(surface, "Up/Down select ally · DEL release · TAB/ESC close",
               x + 16, y + h - 28, DIM, 16)
+    if confirm_release:
+        # Confirmation prompt over the status screen: releasing a
+        # demon is permanent, so it takes a deliberate ENTER.
+        prompt_w, prompt_h = 420, 110
+        px, py = x + (w - prompt_w) // 2, y + (h - prompt_h) // 2
+        draw_panel(surface, pygame.Rect(px, py, prompt_w, prompt_h))
+        draw_text(surface, f"Release {info['name']}?",
+                  px + 20, py + 16, GOLD, 24)
+        draw_text(surface, "It will leave your party for good.",
+                  px + 20, py + 50, WHITE, 18)
+        draw_text(surface, "ENTER release · ESC cancel",
+                  px + 20, py + prompt_h - 30, DIM, 16)
 
 
 
@@ -1034,7 +1049,7 @@ STAT_POINT_LABELS = {"attack": "Attack", "defense": "Defense",
 
 
 class Party:
-    MAX_DEMONS = 4
+    MAX_DEMONS = 5
 
     def __init__(self):
         self.hero_name = "Hero"
@@ -1170,6 +1185,22 @@ class Party:
             return False
         self.demons.append(demon)
         return True
+
+    def release(self, idx):
+        """Release one recruited demon from the party (no fusion
+        needed), freeing its slot so another demon can be
+        recruited. idx uses the ally_info convention: 0 = Hero
+        (refused — the Hero can't be released), 1+ = living
+        recruited demons in party order. Returns the released
+        Demon, or None when refused / out of range."""
+        if idx < 1:
+            return None
+        demons = [d for d in self.demons if d.is_alive()]
+        if idx > len(demons):
+            return None
+        demon = demons[idx - 1]
+        self.demons.remove(demon)
+        return demon
 
     def fuse(self, name_a, name_b, data=None):
         """Combine two party demons into a stronger one, or None.
@@ -2893,6 +2924,7 @@ class Game:
         self.heal_idx = 0  # selected entry on the healing-spring menu
         self.levelup_idx = 0  # selected stat on the level-up screen
         self.status_idx = 0  # selected ally on the status screen
+        self.status_confirm_release = False  # release prompt open?
         self.screen = None
         self.clock = None
         self.fx = []  # active battle animation effects (see _spawn_fx)
@@ -3094,6 +3126,7 @@ class Game:
         elif key == pygame.K_TAB:
             self.state = "status"
             self.status_idx = 0
+            self.status_confirm_release = False
             return
         elif key == pygame.K_f:
             if len(self.party.demons) >= 2:
@@ -3407,7 +3440,20 @@ class Game:
 
     def _handle_status_key(self, key):
         """Ally status screen: Up/Down picks an ally (wrapping),
-        Tab/Esc closes back to explore."""
+        Tab/Esc closes back to explore. DEL on a demon opens a
+        release confirmation (ENTER releases it, freeing its party
+        slot; ESC cancels). The Hero can't be released."""
+        if self.status_confirm_release:
+            if key == pygame.K_RETURN:
+                released = self.party.release(self.status_idx)
+                if released is not None:
+                    self.log_lines.append(f"{released.name} was released.")
+                self.status_idx = min(self.status_idx,
+                                      self.party.ally_count() - 1)
+                self.status_confirm_release = False
+            elif key in (pygame.K_ESCAPE, pygame.K_TAB):
+                self.status_confirm_release = False
+            return
         if key in (pygame.K_TAB, pygame.K_ESCAPE):
             self.state = "explore"
             return
@@ -3416,6 +3462,11 @@ class Game:
             self.status_idx = (self.status_idx - 1) % count
         elif key == pygame.K_DOWN:
             self.status_idx = (self.status_idx + 1) % count
+        elif key == pygame.K_DELETE:
+            if self.status_idx >= 1:
+                self.status_confirm_release = True
+            else:
+                self.log_lines.append("You can't release the Hero.")
 
     # -- battle fx (attack animations) ------------------------------------
     # Cosmetic overlay effects only: actions resolve immediately and
@@ -3724,7 +3775,8 @@ class Game:
         if self.state == "status":
             # Ally status screen over the dungeon view, same backdrop.
             draw_status_screen(surface, self.party, self.status_idx,
-                               x=60, y=40, w=840, h=420)
+                               x=60, y=40, w=840, h=420,
+                               confirm_release=self.status_confirm_release)
         if self.state == "heal":
             # Healing-spring menu over the dungeon view, same backdrop.
             draw_heal_menu(surface, self.party,
@@ -3854,7 +3906,10 @@ class Game:
                     else:
                         options = [k for k, v in self.party.items.items() if v > 0] or ["(no items)"]
                     draw_panel(surface, pygame.Rect(8, 290, 340, 130))
-                    draw_menu(surface, options, self.sub_idx, 24, 298, size=19)
+                    # Six ally-picker rows (Hero + 5 demons) need a
+                    # smaller font to stay inside the 130px panel.
+                    draw_menu(surface, options, self.sub_idx, 24, 298,
+                              size=19 if len(options) <= 5 else 15)
                 else:
                     draw_log(surface, b.log, x=8, y=290, w=944)
             # Party grid across the bottom, current actor highlighted.

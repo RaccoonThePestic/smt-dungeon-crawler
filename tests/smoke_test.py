@@ -2416,6 +2416,195 @@ class SmokeTest(unittest.TestCase):
         self.assertGreater(px.g, px.r)
         self.assertGreater(px.g, px.b)
 
+    # -- party of five + demon release ----------------------------------
+
+    FIVE_DEMONS = ("Pixie", "Kodama", "Slime", "Jack Frost", "Zombie")
+
+    def _full_party(self):
+        party = Party()
+        for name in self.FIVE_DEMONS:
+            party.recruit(Demon(name))
+        return party
+
+    def test_party_holds_five_demons(self):
+        # MAX_DEMONS is 5: Hero + 5 demons fills the 6-slot grid.
+        self.assertEqual(Party.MAX_DEMONS, 5)
+        party = self._full_party()
+        self.assertEqual(len(party.demons), 5)
+        self.assertFalse(party.recruit(Demon("Angel")))  # 6th: full
+        self.assertEqual(len(party.demons), 5)
+        # Battle level: a successful negotiation with a full party
+        # hits the party-full path and the demon leaves.
+        party.macca = 500
+        battle = Battle(party, [Demon("Angel")], rng=random.Random(3))
+        battle.talk("gift")  # +2 mood, would recruit if there were room
+        self.assertEqual(len(party.demons), 5)
+        self.assertTrue(any("party is full" in line for line in battle.log))
+        self.assertEqual(battle.state, "recruited")
+
+    def test_battle_actor_order_with_five_demons(self):
+        # Turn order with a full party: Hero, then each of the 5
+        # demons, then the enemy turn — exactly once per round.
+        party = self._full_party()
+        party.max_hp = 500
+        party.hp = 500
+        for d in party.demons:
+            d.max_hp = 500
+            d.hp = 500
+        enemy = Demon("Minotaur")
+        enemy.mp = 0  # physical only: keep the actor sequence pinned
+        battle = Battle(party, [enemy], rng=random.Random(2))
+        self.assertEqual(
+            [a if a == "Hero" else a.name for a in battle._actors()],
+            ["Hero"] + list(self.FIVE_DEMONS))
+
+        def enemy_hits():
+            # Only lines where the ENEMY hits a party member.
+            return sum(1 for line in battle.log
+                       if line.startswith("Minotaur") and " hits " in line)
+
+        battle.hero_attack(0)
+        for d in party.demons:
+            self.assertEqual(battle.current_actor_name(), d.name)
+            self.assertEqual(enemy_hits(), 0)
+            battle.demon_attack(d, 0)
+        self.assertEqual(battle.current_actor_name(), "Hero")
+        self.assertEqual(enemy_hits(), 1)  # one enemy turn after all 6 acted
+
+    def test_five_demon_screens_render(self):
+        # Party grid, status screen (every selection), the fusion
+        # list and the 6-row ally picker all render with 5 demons.
+        from src.ui import draw_party_grid, GOLD
+        surf = pygame.Surface((960, 540))
+        party = self._full_party()
+        draw_party_grid(surf, party, 8, 422, 944, slot_h=55,
+                        highlight_name="Zombie")
+        game = Game(rng=random.Random(1))
+        game.party = party
+        game.state = "explore"
+        game.render(surf)
+        # Status screen: 6 rows fit the panel. Select the last ally
+        # (Zombie, idx 5) and check its gold selection border is
+        # inside the panel (row_y = 40+48+5*56 = 368, border top 364).
+        game.handle_key(pygame.K_TAB)
+        self.assertEqual(game.state, "status")
+        self.assertEqual(game.party.ally_count(), 6)
+        for _ in range(5):
+            game.handle_key(pygame.K_DOWN)
+        self.assertEqual(game.status_idx, 5)
+        game.render(surf)
+        self.assertEqual(surf.get_at((68, 364))[:3], GOLD)
+        game.handle_key(pygame.K_DOWN)  # wraps back to the Hero
+        self.assertEqual(game.status_idx, 0)
+        game.handle_key(pygame.K_ESCAPE)
+        # Fusion screen lists all 5 demons.
+        game.handle_key(pygame.K_f)
+        self.assertEqual(game.state, "fusion")
+        game.render(surf)
+        game.handle_key(pygame.K_ESCAPE)
+        # Battle ally picker (Dia): 6 options for HP and MP alike,
+        # and the open picker renders (small-font path).
+        game.start_battle(enemies=[Demon("Slime")])
+        game.update(1.0)  # run out the encounter intro
+        self.assertEqual(len(game._ally_target_options()), 6)
+        self.assertEqual(len(game._ally_target_options("mp")), 6)
+        game.handle_key(pygame.K_RIGHT)   # FIGHT -> SKILL
+        game.handle_key(pygame.K_RETURN)  # open the skill submenu
+        game.handle_key(pygame.K_DOWN)    # Agi -> Dia
+        game.handle_key(pygame.K_RETURN)  # Dia -> ally picker
+        self.assertEqual(game.submenu, "heal")
+        game.render(surf)  # must not raise
+        game.handle_key(pygame.K_ESCAPE)  # back to the skill list
+        self.assertEqual(game.submenu, "skill")
+
+    def test_release_demon(self):
+        # Party.release: Hero refused, out-of-range safe, right
+        # demon removed, and the freed slot can be recruited into.
+        party = self._full_party()
+        self.assertIsNone(party.release(0))    # the Hero
+        self.assertIsNone(party.release(6))    # past the last demon
+        self.assertIsNone(party.release(-1))
+        self.assertEqual(len(party.demons), 5)
+        released = party.release(3)  # ally idx 3 = Slime (party order)
+        self.assertIsNotNone(released)
+        self.assertEqual(released.name, "Slime")
+        self.assertEqual([d.name for d in party.demons],
+                         ["Pixie", "Kodama", "Jack Frost", "Zombie"])
+        # The freed slot accepts a new recruit immediately.
+        self.assertTrue(party.recruit(Demon("Angel")))
+        self.assertEqual(len(party.demons), 5)
+
+    def test_status_screen_release_flow(self):
+        # DEL on a demon opens the confirm prompt; ESC cancels,
+        # ENTER releases (log line + selection clamped). DEL on the
+        # Hero does nothing but log a refusal.
+        game = Game(rng=random.Random(1))
+        game.handle_key(pygame.K_RETURN)
+        game.party = self._full_party()
+        game.handle_key(pygame.K_TAB)
+        self.assertEqual(game.state, "status")
+        surf = pygame.Surface((960, 540))
+        # Hero selected: DEL is a no-op (no prompt), refusal logged.
+        game.handle_key(pygame.K_DELETE)
+        self.assertFalse(game.status_confirm_release)
+        self.assertEqual(len(game.party.demons), 5)
+        self.assertTrue(any("can't release the Hero" in line
+                            for line in game.log_lines))
+        # Select the last demon (Zombie, idx 5), DEL opens the prompt.
+        for _ in range(5):
+            game.handle_key(pygame.K_DOWN)
+        self.assertEqual(game.status_idx, 5)
+        game.handle_key(pygame.K_DELETE)
+        self.assertTrue(game.status_confirm_release)
+        game.render(surf)  # prompt renders over the status screen
+        # ESC cancels: demon still there, prompt closed, still status.
+        game.handle_key(pygame.K_ESCAPE)
+        self.assertFalse(game.status_confirm_release)
+        self.assertEqual(game.state, "status")
+        self.assertEqual(len(game.party.demons), 5)
+        # DEL again, ENTER confirms: Zombie released, selection
+        # clamped from 5 to the new last ally (4), log line added.
+        game.handle_key(pygame.K_DELETE)
+        game.handle_key(pygame.K_RETURN)
+        self.assertFalse(game.status_confirm_release)
+        self.assertEqual([d.name for d in game.party.demons],
+                         ["Pixie", "Kodama", "Slime", "Jack Frost"])
+        self.assertEqual(game.status_idx, 4)
+        self.assertTrue(any("Zombie was released." in line
+                            for line in game.log_lines))
+        game.render(surf)  # 5-ally list renders after the release
+        game.handle_key(pygame.K_ESCAPE)
+        self.assertEqual(game.state, "explore")
+
+    def test_custom_sprites_load(self):
+        # The user's demon sprites in assets/sprites/demons/ are
+        # the ones loaded (file wins over the procedural
+        # placeholder); with no files, the placeholder fallback
+        # still works.
+        import os
+        import tempfile
+        from src.assets import AssetManager, slugify
+        assets = AssetManager().load_all()
+        for name in ("Pixie", "Kodama", "Slime", "Jack Frost", "Zombie",
+                     "Angel", "Ukobach", "Pyro Jack", "High Pixie",
+                     "Minotaur"):
+            demon = Demon(name)
+            info = assets.demon_sprite_info(demon)
+            self.assertTrue(info["has_custom_sprite"], name)
+            path = assets.demon_sprite_files[slugify(name)]
+            self.assertTrue(os.path.isfile(path), path)
+            self.assertEqual(os.path.basename(path),
+                             slugify(name) + ".png")
+            # Not the procedural placeholder: pixel content differs.
+            placeholder = assets.demon_placeholder(demon.name, demon.color)
+            self.assertNotEqual(
+                pygame.image.tostring(info["surface"], "RGBA"),
+                pygame.image.tostring(placeholder, "RGBA"), name)
+        with tempfile.TemporaryDirectory() as tmp:
+            empty = AssetManager(base_dir=tmp).load_all()
+            info = empty.demon_sprite_info(Demon("Pixie"))
+            self.assertFalse(info["has_custom_sprite"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
