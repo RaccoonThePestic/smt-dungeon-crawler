@@ -361,27 +361,37 @@ class Battle:
             self.party.demons = [d for d in self.party.demons if d.is_alive()]
 
     def _enemy_physical(self, enemy):
-        dmg = max(1, int(enemy.attack * 0.9 - self.party.defense * 0.4))
         # Enemies sometimes target a demon instead (they soak damage).
+        # A demon target takes the hit against its own Defense and
+        # phys affinity, exactly as for a skill; the Hero is neutral.
         if self.party.demons and self.rng.random() < 0.4:
             target = self.rng.choice(self.party.demons)
-            if getattr(target, "guarding", False):
+            mult = target.affinity("phys")
+            dmg = max(1, int((enemy.attack * 0.9 - target.defense * 0.4) * mult))
+            guarded = getattr(target, "guarding", False)
+            if guarded:
                 dmg = max(1, dmg // 2)
-                target.take_damage(dmg)
-                self.log.append(f"{enemy.name} hits {target.name} for {dmg} (guarded).")
-            else:
-                target.take_damage(dmg)
-                self.log.append(f"{enemy.name} hits {target.name} for {dmg}.")
+            target.take_damage(dmg)
+            msg = f"{enemy.name} hits {target.name} for {dmg}"
+            if guarded:
+                msg += " (guarded)"
+            msg += "."
+            if mult >= 2.0:
+                msg += " WEAK!"
+            elif mult <= 0.5:
+                msg += " Resisted."
+            self.log.append(msg)
             self.events.append({"kind": "hit", "attacker": enemy.name,
                                 "attacker_id": id(enemy),
                                 "target": target.name, "damage": dmg,
-                                "element": "phys", "weak": False,
-                                "resisted": False,
+                                "element": "phys", "weak": mult >= 2.0,
+                                "resisted": mult <= 0.5,
                                 "slot": self._ally_slot_index(target)})
             if not target.is_alive():
                 self.log.append(f"{target.name} was defeated!")
                 self.party.demons = [d for d in self.party.demons if d.is_alive()]
         else:
+            dmg = max(1, int(enemy.attack * 0.9 - self.party.defense * 0.4))
             self.party.hp = max(0, self.party.hp - dmg)
             self.log.append(f"{enemy.name} hits Hero for {dmg}.")
             self.events.append({"kind": "hit", "attacker": enemy.name,
@@ -400,13 +410,19 @@ class Battle:
         target = self._target(target_idx)
         if target is None:
             return
-        dmg = max(1, int(self.party.attack * 1.0 - target.defense * 0.5))
+        mult = target.affinity("phys")
+        dmg = max(1, int((self.party.attack * 1.0 - target.defense * 0.5) * mult))
         target.take_damage(dmg)
-        self.log.append(f"Hero attacks {target.name} for {dmg}.")
+        msg = f"Hero attacks {target.name} for {dmg}."
+        if mult >= 2.0:
+            msg += " WEAK!"
+        elif mult <= 0.5:
+            msg += " Resisted."
+        self.log.append(msg)
         self.events.append({"kind": "hit", "attacker": "Hero",
                             "target": target.name, "damage": dmg,
-                            "element": "phys", "weak": False,
-                            "resisted": False, "target_id": id(target)})
+                            "element": "phys", "weak": mult >= 2.0,
+                            "resisted": mult <= 0.5, "target_id": id(target)})
         self._after_action()
 
     def hero_skill(self, skill_name, target_idx=None, ally_idx=None):
@@ -527,13 +543,19 @@ class Battle:
         target = self._target(target_idx)
         if target is None:
             return False
-        dmg = max(1, int(demon.attack * 0.9 - target.defense * 0.4))
+        mult = target.affinity("phys")
+        dmg = max(1, int((demon.attack * 0.9 - target.defense * 0.4) * mult))
         target.take_damage(dmg)
-        self.log.append(f"{demon.name} attacks {target.name} for {dmg}.")
+        msg = f"{demon.name} attacks {target.name} for {dmg}."
+        if mult >= 2.0:
+            msg += " WEAK!"
+        elif mult <= 0.5:
+            msg += " Resisted."
+        self.log.append(msg)
         self.events.append({"kind": "hit", "attacker": demon.name,
                             "target": target.name, "damage": dmg,
-                            "element": "phys", "weak": False,
-                            "resisted": False, "target_id": id(target)})
+                            "element": "phys", "weak": mult >= 2.0,
+                            "resisted": mult <= 0.5, "target_id": id(target)})
         self._after_action()
         return True
 

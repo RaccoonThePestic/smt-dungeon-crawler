@@ -154,7 +154,8 @@ class SmokeTest(unittest.TestCase):
 
     def test_full_battle(self):
         party = Party()
-        party.attack = 30  # strong enough to finish quickly in test
+        party.attack = 60  # strong enough to finish quickly in test
+        # (60, not 30: Slime resists phys, so FIGHT damage is halved)
         battle = Battle(party, [Demon("Slime"), Demon("Pixie")], rng=random.Random(2))
         for _ in range(30):
             if battle.state != "menu":
@@ -289,11 +290,12 @@ class SmokeTest(unittest.TestCase):
         battle.hero_attack(0)
         self.assertEqual(battle.state, "menu")
         self.assertEqual(battle.current_actor_name(), "Pixie")
-        # Only the Hero has hit the Slime so far: 38 - int(30 - 1.5) = 10.
-        self.assertEqual(slime.hp, 10)
+        # Only the Hero has hit the Slime so far:
+        # 38 - int((30 - 1.5) * 0.5) = 24 (Slime resists phys).
+        self.assertEqual(slime.hp, 24)
         self.assertTrue(battle.demon_attack(pixie, 0))
         self.assertEqual(battle.current_actor_name(), "Jack Frost")
-        self.assertLess(slime.hp, 10)
+        self.assertLess(slime.hp, 24)
         self.assertTrue(battle.demon_skill(jack, "Bufu", 0))
         # Jack Frost acted last, so the enemy turn ran and it is the
         # Hero's turn again; all three actors damaged the enemies.
@@ -488,6 +490,46 @@ class SmokeTest(unittest.TestCase):
             for e in battle2.drain_events():
                 if e["kind"] == "hit" and e["attacker"] == "Imp":
                     self.assertEqual(e["element"], "phys")
+
+    def test_physical_damage_uses_phys_affinity(self):
+        # Physical attacks honour phys weak/resist like skills do:
+        # Slime resists phys, so Hero FIGHT (attack 12 vs defense 3)
+        # deals int((12 - 1.5) * 0.5) = 5, not 10.
+        party = Party()
+        slime = Demon("Slime")  # 38 HP, defense 3, resist phys
+        battle = Battle(party, [slime], rng=random.Random(2))
+        battle.hero_attack(0)
+        self.assertEqual(slime.hp, 38 - 5)
+        self.assertTrue(any("Resisted." in line for line in battle.log))
+        hits = [e for e in battle.drain_events()
+                if e["kind"] == "hit" and e["attacker"] == "Hero"]
+        self.assertEqual(len(hits), 1)
+        self.assertTrue(hits[0]["resisted"])
+        self.assertFalse(hits[0]["weak"])
+
+    def test_enemy_physical_uses_demon_defense(self):
+        # Enemy physical hits land on each demon's own Defense (not
+        # the Hero's): Minotaur (attack 22) deals int(19.8 - 4*0.4)
+        # = 18 to Pixie (defense 4) and int(19.8 - 9*0.4) = 16 to
+        # High Pixie (defense 9). The old formula used the Hero's
+        # defense 6 for both (17 each).
+        party = Party()
+        pixie = Demon("Pixie")
+        high = Demon("High Pixie")
+        for d in (pixie, high):
+            d.max_hp = d.hp = 10000  # survive the whole sampling loop
+        party.recruit(pixie)
+        party.recruit(high)
+        minotaur = Demon("Minotaur")
+        battle = Battle(party, [minotaur], rng=random.Random(2), is_boss=True)
+        seen = {}
+        for _ in range(60):
+            battle._enemy_physical(minotaur)
+            for e in battle.drain_events():
+                if e["kind"] == "hit" and e["target"] in ("Pixie", "High Pixie"):
+                    seen.setdefault(e["target"], set()).add(e["damage"])
+        self.assertEqual(seen.get("Pixie"), {18})
+        self.assertEqual(seen.get("High Pixie"), {16})
 
     def test_enemy_healer_casts_dia_and_media(self):
         # A hurt Angel heals itself with Dia (one enemy hurt)...
