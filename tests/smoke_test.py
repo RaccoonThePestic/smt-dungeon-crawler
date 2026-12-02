@@ -249,8 +249,13 @@ class SmokeTest(unittest.TestCase):
         party.recruit(jf)
         party.max_hp = 500
         party.hp = 500
-        battle = Battle(party, [Demon("Minotaur"), Demon("Minotaur")],
-                        rng=random.Random(2))
+        enemies = [Demon("Minotaur"), Demon("Minotaur")]
+        # No MP: this test is about turn order, and a Minotaur with
+        # MP now casts Agi at Pixie/Jack Frost (both weak to fire),
+        # killing them in round 1 and changing the actor sequence.
+        for e in enemies:
+            e.mp = 0
+        battle = Battle(party, enemies, rng=random.Random(2))
 
         def enemy_hits():
             # Only lines where an ENEMY hits a party member.
@@ -279,6 +284,162 @@ class SmokeTest(unittest.TestCase):
         battle.demon_defend(jf)
         self.assertEqual(battle.current_actor_name(), "Hero")
         self.assertEqual(enemy_hits(), 4)  # exactly one more enemy turn
+
+    def test_enemy_casts_at_weak_target(self):
+        # Enemies cast damaging skills at demons weak to them:
+        # Jack Frost (Bufu/ice) must cast Bufu at a Pyro Jack ally
+        # (weak to ice), spending its own MP, with a weak hit event.
+        party = Party()
+        pyro = Demon("Pyro Jack")  # weak ice, 70 HP: survives the hit
+        party.recruit(pyro)
+        battle = Battle(party, [Demon("Jack Frost")], rng=random.Random(2))
+        jack = battle.enemies[0]
+        battle.hero_attack(0)          # Hero acts (Jack Frost 33/42 HP)
+        battle.demon_attack(pyro, 0)   # Pyro Jack acts -> enemy turn
+        self.assertEqual(battle.current_actor_name(), "Hero")
+        self.assertEqual(jack.mp, 22 - 4)  # Bufu costs 4 MP
+        self.assertLess(pyro.hp, pyro.max_hp)
+        self.assertTrue(any("Jack Frost's Bufu hits Pyro Jack" in line
+                            and "WEAK!" in line for line in battle.log))
+        hits = [e for e in battle.drain_events() if e["kind"] == "hit"
+                and e["attacker"] == "Jack Frost"]
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0]["element"], "ice")
+        self.assertTrue(hits[0]["weak"])
+        self.assertEqual(hits[0]["target"], "Pyro Jack")
+        self.assertEqual(hits[0]["slot"], 1)
+
+    def test_enemy_without_mp_attacks_physically(self):
+        # An enemy that cannot afford any skill (0 MP, or a custom
+        # demon whose only skill is the plain Attack) stays physical,
+        # even with a weakness on offer (Pixie is weak to fire).
+        party = Party()
+        party.max_hp = 9999
+        party.hp = 9999
+        party.attack = 1  # 1 damage per hit: enemies survive the test
+        party.recruit(Demon("Pixie"))
+        minotaur = Demon("Minotaur")
+        minotaur.mp = 0
+        battle = Battle(party, [minotaur], rng=random.Random(2), is_boss=True)
+        for _ in range(4):
+            battle.hero_attack(0)
+            battle.demon_defend(party.demons[0])
+            for e in battle.drain_events():
+                if e["kind"] == "hit" and e["attacker"] == "Minotaur":
+                    self.assertEqual(e["element"], "phys")
+        self.assertFalse(any("Agi" in line for line in battle.log))
+        # Custom demon with only ["Attack"] but plenty of MP.
+        imp_data = {"Imp": {"level": 1, "hp": 500, "mp": 99, "attack": 10,
+                            "defense": 5, "exp": 1, "macca": 1,
+                            "skills": ["Attack"], "weak": [], "resist": [],
+                            "sprite": "imp.png", "color": [1, 2, 3],
+                            "talk": "..."}}
+        party2 = Party()
+        party2.max_hp = 9999
+        party2.hp = 9999
+        party2.attack = 1
+        battle2 = Battle(party2, [Demon("Imp", data=imp_data)],
+                         rng=random.Random(2))
+        for _ in range(3):
+            battle2.hero_attack(0)
+            for e in battle2.drain_events():
+                if e["kind"] == "hit" and e["attacker"] == "Imp":
+                    self.assertEqual(e["element"], "phys")
+
+    def test_enemy_healer_casts_dia_and_media(self):
+        # A hurt Angel heals itself with Dia (one enemy hurt)...
+        party = Party()
+        party.max_hp = 9999
+        party.hp = 9999
+        party.attack = 1
+        angel = Demon("Angel")
+        angel.hp = 15  # 30% of 50: below the 40% heal threshold
+        battle = Battle(party, [angel], rng=random.Random(2))
+        battle.hero_attack(0)  # 1 damage, then the enemy turn
+        self.assertGreater(angel.hp, 15)
+        self.assertEqual(angel.mp, 30 - 5)  # Dia costs 5 MP
+        self.assertTrue(any("Angel casts Dia" in line for line in battle.log))
+        heals = [e for e in battle.drain_events() if e["kind"] == "heal"]
+        self.assertEqual(len(heals), 1)
+        self.assertEqual(heals[0]["target"], "Angel")
+        self.assertGreater(heals[0]["amount"], 0)
+        # ...and with two hurt enemies it casts Media instead.
+        party2 = Party()
+        party2.max_hp = 9999
+        party2.hp = 9999
+        party2.attack = 1
+        a1, a2 = Demon("Angel"), Demon("Angel")
+        a1.hp = a2.hp = 15
+        battle2 = Battle(party2, [a1, a2], rng=random.Random(2))
+        battle2.hero_attack(0)
+        self.assertTrue(any("casts Media" in line for line in battle2.log))
+        self.assertEqual(a1.mp, 30 - 8)  # Media costs 8 MP
+        self.assertGreater(a1.hp, 15)
+        self.assertGreater(a2.hp, 15)
+        heals2 = [e for e in battle2.drain_events() if e["kind"] == "heal"]
+        self.assertEqual(len(heals2), 2)  # one per healed enemy
+
+    def test_boss_mixes_agi_and_physical(self):
+        # Over 20 rounds the Minotaur must both cast Agi (spending
+        # MP) and attack physically — it has MP for only 5 casts,
+        # so the mix is guaranteed once casting happens at all.
+        party = Party()
+        party.max_hp = 9999
+        party.hp = 9999
+        party.attack = 1
+        minotaur = Demon("Minotaur")
+        battle = Battle(party, [minotaur], rng=random.Random(2), is_boss=True)
+        elements = []
+        for _ in range(20):
+            battle.hero_attack(0)
+            elements += [e["element"] for e in battle.drain_events()
+                         if e["kind"] == "hit" and e["attacker"] == "Minotaur"]
+        self.assertIn("fire", elements)   # at least one Agi cast
+        self.assertIn("phys", elements)   # and physical attacks too
+        casts = elements.count("fire")
+        self.assertEqual(minotaur.mp, 20 - 4 * casts)
+
+    def test_guarding_halves_enemy_skill(self):
+        # DEFEND halves enemy skill damage too: a guarding Pixie
+        # (weak to fire) takes half of the Minotaur's Agi and lives.
+        from src.battle import skill_damage
+        party = Party()
+        pixie = Demon("Pixie")
+        party.recruit(pixie)
+        full, mult = skill_damage(22, "Agi", pixie)
+        self.assertEqual(mult, 2.0)
+        battle = Battle(party, [Demon("Minotaur")], rng=random.Random(2))
+        battle.hero_attack(0)
+        self.assertTrue(battle.demon_defend(pixie))
+        # Enemy turn ran (Pixie was the last actor): Agi, guarded.
+        self.assertTrue(pixie.is_alive())
+        self.assertEqual(pixie.hp, pixie.max_hp - max(1, full // 2))
+        self.assertTrue(any("(guarded)" in line and "Agi" in line
+                            for line in battle.log))
+        hits = [e for e in battle.drain_events() if e["kind"] == "hit"
+                and e["attacker"] == "Minotaur"]
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0]["damage"], max(1, full // 2))
+        self.assertTrue(hits[0]["weak"])
+
+    def test_enemy_cast_fx_burst(self):
+        # An enemy cast bursts with its element's colour over the
+        # ally's party-grid square.
+        game = Game(rng=random.Random(2))
+        game.handle_key(pygame.K_RETURN)
+        pixie = Demon("Pixie")  # weak to fire: the Minotaur casts Agi
+        game.party.recruit(pixie)
+        game.party.max_hp = 9999
+        game.party.hp = 9999
+        game.start_battle([Demon("Minotaur")])
+        surf = pygame.Surface((960, 540))
+        game.handle_key(pygame.K_RETURN)  # Hero FIGHT -> Pixie's turn
+        game.handle_key(pygame.K_RETURN)  # Pixie FIGHT -> enemy turn
+        game.render(surf)  # drains events into fx
+        bursts = [f for f in game.fx if f["kind"] == "burst"]
+        self.assertTrue(any(b["element"] == "fire"
+                            and b.get("layer") == "grid" for b in bursts),
+                        f"no grid fire burst in {game.fx}")
 
     def test_battle_events(self):
         party = Party()

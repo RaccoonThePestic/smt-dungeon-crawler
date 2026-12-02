@@ -514,7 +514,9 @@ class Game:
             else:
                 # A living enemy hit an ally: it lunges toward the
                 # viewer, the ally's square flashes red, and the
-                # damage number rises from that square.
+                # damage number rises from that square. A skill cast
+                # also bursts with its element's colour over the
+                # square (gold, larger number on a weakness).
                 attacker_id = event.get("attacker_id")
                 if attacker_id is not None:
                     self.fx.append({"kind": "lunge", "target_id": attacker_id,
@@ -524,20 +526,38 @@ class Game:
                     rect = self._grid_slot_rect(slot)
                     self.fx.append({"kind": "grid_flash", "slot": slot,
                                     "color": RED, "t": 0.0, "dur": 0.35})
+                    weak = event.get("weak", False)
+                    num_color = GOLD if weak else (color if element != "phys" else RED)
                     self.fx.append({"kind": "number", "layer": "grid",
                                     "x": rect.centerx, "y": rect.top - 4,
-                                    "text": str(event["damage"]), "color": RED,
-                                    "size": 22, "t": 0.0, "dur": 0.55})
+                                    "text": str(event["damage"]), "color": num_color,
+                                    "size": 30 if weak else 22,
+                                    "t": 0.0, "dur": 0.55})
+                    if element != "phys":
+                        self.fx.append({"kind": "burst", "element": element,
+                                        "layer": "grid",
+                                        "cx": rect.centerx, "cy": rect.centery,
+                                        "color": color, "t": 0.0, "dur": 0.5})
         elif kind == "heal":
             slot = event.get("slot")
-            if slot is None:
-                return
-            rect = self._grid_slot_rect(slot)
-            self.fx.append({"kind": "sparkle", "slot": slot, "t": 0.0, "dur": 0.6})
-            self.fx.append({"kind": "number", "layer": "grid",
-                            "x": rect.centerx, "y": rect.top - 4,
-                            "text": f"+{event['amount']}", "color": GREEN,
-                            "size": 22, "t": 0.0, "dur": 0.6})
+            if slot is not None:
+                rect = self._grid_slot_rect(slot)
+                self.fx.append({"kind": "sparkle", "slot": slot, "t": 0.0, "dur": 0.6})
+                self.fx.append({"kind": "number", "layer": "grid",
+                                "x": rect.centerx, "y": rect.top - 4,
+                                "text": f"+{event['amount']}", "color": GREEN,
+                                "size": 22, "t": 0.0, "dur": 0.6})
+            elif "target_id" in event:
+                # An enemy healed a fellow enemy: green +N over its
+                # sprite (enemies have no party-grid slot).
+                pos = enemy_pos.get(event["target_id"])
+                if pos is None:
+                    return
+                cx, y_bottom, w, h = pos
+                self.fx.append({"kind": "number", "layer": "enemy", "x": cx,
+                                "y": max(y_bottom - h + 6, 10),
+                                "text": f"+{event['amount']}", "color": GREEN,
+                                "size": 22, "t": 0.0, "dur": 0.6})
         elif kind == "defend":
             slot = event.get("slot")
             if slot is not None:
@@ -598,20 +618,25 @@ class Game:
                                  (w, int(h * 0.6)), 3)
                 overlay.set_alpha(int(255 * (1 - p)))
                 surface.blit(overlay, (f["cx"] - w // 2, f["y"]))
-            elif kind == "burst":
-                size = 170
-                overlay = pygame.Surface((size, size), pygame.SRCALPHA)
-                cx = cy = size // 2
-                pygame.draw.circle(overlay, f["color"], (cx, cy),
-                                   int(12 + 60 * p), 3)
-                for i in range(6):
-                    ang = math.radians(i * 60 + 15)
-                    r = 20 + 55 * p
-                    px = int(cx + r * math.cos(ang))
-                    py = int(cy + r * math.sin(ang))
-                    pygame.draw.circle(overlay, f["color"], (px, py), 4)
-                overlay.set_alpha(int(255 * (1 - p)))
-                surface.blit(overlay, (f["cx"] - size // 2, f["cy"] - size // 2))
+            elif kind == "burst" and f.get("layer") != "grid":
+                self._draw_burst(surface, f, p)
+
+    @staticmethod
+    def _draw_burst(surface, f, p):
+        """Elemental burst: an expanding ring with six sparks."""
+        size = 170
+        overlay = pygame.Surface((size, size), pygame.SRCALPHA)
+        cx = cy = size // 2
+        pygame.draw.circle(overlay, f["color"], (cx, cy),
+                           int(12 + 60 * p), 3)
+        for i in range(6):
+            ang = math.radians(i * 60 + 15)
+            r = 20 + 55 * p
+            px = int(cx + r * math.cos(ang))
+            py = int(cy + r * math.sin(ang))
+            pygame.draw.circle(overlay, f["color"], (px, py), 4)
+        overlay.set_alpha(int(255 * (1 - p)))
+        surface.blit(overlay, (f["cx"] - size // 2, f["cy"] - size // 2))
 
     def _draw_grid_fx(self, surface):
         """Flashes, sparkles, shields and numbers over the party grid."""
@@ -647,6 +672,10 @@ class Game:
                                    max(1, radius), 3)
                 overlay.set_alpha(int(255 * (1 - p)))
                 surface.blit(overlay, rect)
+            elif kind == "burst":
+                # An enemy skill cast bursting over an ally's square
+                # (drawn here so the opaque grid doesn't cover it).
+                self._draw_burst(surface, f, p)
 
     # -- rendering --------------------------------------------------------
     def render(self, surface):

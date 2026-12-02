@@ -1125,38 +1125,16 @@ class Battle:
             return True
         return False
 
+    # -- enemy actions ---------------------------------------------------
     def _enemy_turn(self):
         for enemy in self.living_enemies():
             if not self.party.is_alive():
                 break
-            dmg = max(1, int(enemy.attack * 0.9 - self.party.defense * 0.4))
-            # Enemies sometimes target a demon instead (they soak damage).
-            if self.party.demons and self.rng.random() < 0.4:
-                target = self.rng.choice(self.party.demons)
-                if getattr(target, "guarding", False):
-                    dmg = max(1, dmg // 2)
-                    target.take_damage(dmg)
-                    self.log.append(f"{enemy.name} hits {target.name} for {dmg} (guarded).")
-                else:
-                    target.take_damage(dmg)
-                    self.log.append(f"{enemy.name} hits {target.name} for {dmg}.")
-                self.events.append({"kind": "hit", "attacker": enemy.name,
-                                    "attacker_id": id(enemy),
-                                    "target": target.name, "damage": dmg,
-                                    "element": "phys", "weak": False,
-                                    "resisted": False,
-                                    "slot": self._ally_slot_index(target)})
-                if not target.is_alive():
-                    self.log.append(f"{target.name} was defeated!")
-                    self.party.demons = [d for d in self.party.demons if d.is_alive()]
-            else:
-                self.party.hp = max(0, self.party.hp - dmg)
-                self.log.append(f"{enemy.name} hits Hero for {dmg}.")
-                self.events.append({"kind": "hit", "attacker": enemy.name,
-                                    "attacker_id": id(enemy),
-                                    "target": "Hero", "damage": dmg,
-                                    "element": "phys", "weak": False,
-                                    "resisted": False, "slot": 0})
+            if self._enemy_heal(enemy):
+                continue
+            if self._enemy_cast(enemy):
+                continue
+            self._enemy_physical(enemy)
         # Guarding only lasts until the enemy turn is over.
         for d in self.party.demons:
             d.guarding = False
@@ -1164,6 +1142,165 @@ class Battle:
         if self._check_end():
             return
         self.state = "menu"
+
+    def _enemy_skills(self, enemy, heal):
+        """Affordable non-Attack skills the enemy knows: heals when
+        heal is True, damaging skills otherwise."""
+        names = []
+        for name in enemy.skills:
+            skill = SKILLS.get(name)
+            if name == "Attack" or not skill:
+                continue
+            if (skill["element"] == "heal") != heal:
+                continue
+            if enemy.mp >= skill["cost"]:
+                names.append(name)
+        return names
+
+    def _enemy_heal_event(self, caster, ally, amount):
+        """Heal a fellow enemy and report a heal event. Enemies have
+        no party-grid slot (slot None); target_id lets the fx layer
+        put the +N over the healed enemy's sprite."""
+        before = ally.hp
+        ally.heal(amount)
+        actual = ally.hp - before
+        if actual > 0:
+            self.events.append({"kind": "heal", "caster": caster,
+                                "target": ally.name, "amount": actual,
+                                "slot": None, "target_id": id(ally)})
+        return actual
+
+    def _enemy_heal(self, enemy):
+        """Cast Dia/Media if the enemy or a fellow enemy is below
+        40% HP: Media when two or more are hurt (or it is the only
+        heal known), otherwise Dia on the most-hurt enemy. Returns
+        True if the enemy spent its turn healing."""
+        heals = self._enemy_skills(enemy, heal=True)
+        if not heals:
+            return False
+        hurt = [e for e in self.living_enemies() if e.hp < 0.4 * e.max_hp]
+        if not hurt:
+            return False
+        if "Media" in heals and (len(hurt) >= 2 or "Dia" not in heals):
+            skill_name = "Media"
+        else:
+            skill_name = "Dia" if "Dia" in heals else heals[0]
+        skill = SKILLS[skill_name]
+        enemy.mp -= skill["cost"]
+        healed = skill["power"]
+        if skill_name == "Media":
+            for ally in self.living_enemies():
+                self._enemy_heal_event(enemy.name, ally, healed)
+            self.log.append(f"{enemy.name} casts Media, healing the enemies for {healed} HP.")
+        else:
+            ally = min(hurt, key=lambda e: e.hp / e.max_hp)
+            self._enemy_heal_event(enemy.name, ally, healed)
+            self.log.append(f"{enemy.name} casts {skill_name}, restoring {healed} HP to {ally.name}.")
+        return True
+
+    def _enemy_cast(self, enemy):
+        """Cast a damaging skill: always at a demon weak to one of
+        its elements, otherwise sometimes (~35%, ~45% for the boss,
+        which prefers Agi) at a random party member. Returns True
+        if the enemy spent its turn casting."""
+        skills = self._enemy_skills(enemy, heal=False)
+        if not skills:
+            return False
+        demons = [d for d in self.party.demons if d.is_alive()]
+        # Exploit a weakness whenever one is on offer.
+        weak = [(name, d) for name in skills for d in demons
+                if SKILLS[name]["element"] in d.weak]
+        if weak:
+            skill_name, target = self.rng.choice(weak)
+            self._enemy_skill_hit(enemy, skill_name, target)
+            return True
+        chance = 0.45 if self.is_boss else 0.35
+        if self.rng.random() >= chance:
+            return False
+        if self.is_boss and "Agi" in skills:
+            skill_name = "Agi"
+        else:
+            skill_name = self.rng.choice(skills)
+        # Same targeting flavour as a physical hit.
+        target = None
+        if self.party.demons and self.rng.random() < 0.4:
+            target = self.rng.choice(self.party.demons)
+        self._enemy_skill_hit(enemy, skill_name, target)
+        return True
+
+    def _enemy_skill_hit(self, enemy, skill_name, target):
+        """Resolve one enemy skill cast. target None = the Hero
+        (neutral to every element). Guarding halves the damage,
+        exactly as for a physical hit."""
+        skill = SKILLS[skill_name]
+        enemy.mp -= skill["cost"]
+        if target is None:
+            mult = 1.0
+            defense = self.party.defense
+            target_name = "Hero"
+            slot = 0
+        else:
+            mult = target.affinity(skill["element"])
+            defense = target.defense
+            target_name = target.name
+            slot = self._ally_slot_index(target)
+        raw = skill["power"] + enemy.attack * 0.6 - defense * 0.5
+        dmg = max(1, int(raw * mult))
+        guarded = target is not None and getattr(target, "guarding", False)
+        if guarded:
+            dmg = max(1, dmg // 2)
+        if target is None:
+            self.party.hp = max(0, self.party.hp - dmg)
+        else:
+            target.take_damage(dmg)
+        msg = f"{enemy.name}'s {skill_name} hits {target_name} for {dmg}"
+        if guarded:
+            msg += " (guarded)"
+        msg += "."
+        if mult >= 2.0:
+            msg += " WEAK!"
+        elif mult <= 0.5:
+            msg += " Resisted."
+        self.log.append(msg)
+        self.events.append({"kind": "hit", "attacker": enemy.name,
+                            "attacker_id": id(enemy),
+                            "target": target_name, "damage": dmg,
+                            "element": skill["element"],
+                            "weak": mult >= 2.0, "resisted": mult <= 0.5,
+                            "slot": slot})
+        if target is not None and not target.is_alive():
+            self.log.append(f"{target.name} was defeated!")
+            self.party.demons = [d for d in self.party.demons if d.is_alive()]
+
+    def _enemy_physical(self, enemy):
+        dmg = max(1, int(enemy.attack * 0.9 - self.party.defense * 0.4))
+        # Enemies sometimes target a demon instead (they soak damage).
+        if self.party.demons and self.rng.random() < 0.4:
+            target = self.rng.choice(self.party.demons)
+            if getattr(target, "guarding", False):
+                dmg = max(1, dmg // 2)
+                target.take_damage(dmg)
+                self.log.append(f"{enemy.name} hits {target.name} for {dmg} (guarded).")
+            else:
+                target.take_damage(dmg)
+                self.log.append(f"{enemy.name} hits {target.name} for {dmg}.")
+            self.events.append({"kind": "hit", "attacker": enemy.name,
+                                "attacker_id": id(enemy),
+                                "target": target.name, "damage": dmg,
+                                "element": "phys", "weak": False,
+                                "resisted": False,
+                                "slot": self._ally_slot_index(target)})
+            if not target.is_alive():
+                self.log.append(f"{target.name} was defeated!")
+                self.party.demons = [d for d in self.party.demons if d.is_alive()]
+        else:
+            self.party.hp = max(0, self.party.hp - dmg)
+            self.log.append(f"{enemy.name} hits Hero for {dmg}.")
+            self.events.append({"kind": "hit", "attacker": enemy.name,
+                                "attacker_id": id(enemy),
+                                "target": "Hero", "damage": dmg,
+                                "element": "phys", "weak": False,
+                                "resisted": False, "slot": 0})
 
     # -- hero actions ----------------------------------------------------
     def hero_attack(self, target_idx=None):
@@ -2543,7 +2680,9 @@ class Game:
             else:
                 # A living enemy hit an ally: it lunges toward the
                 # viewer, the ally's square flashes red, and the
-                # damage number rises from that square.
+                # damage number rises from that square. A skill cast
+                # also bursts with its element's colour over the
+                # square (gold, larger number on a weakness).
                 attacker_id = event.get("attacker_id")
                 if attacker_id is not None:
                     self.fx.append({"kind": "lunge", "target_id": attacker_id,
@@ -2553,20 +2692,38 @@ class Game:
                     rect = self._grid_slot_rect(slot)
                     self.fx.append({"kind": "grid_flash", "slot": slot,
                                     "color": RED, "t": 0.0, "dur": 0.35})
+                    weak = event.get("weak", False)
+                    num_color = GOLD if weak else (color if element != "phys" else RED)
                     self.fx.append({"kind": "number", "layer": "grid",
                                     "x": rect.centerx, "y": rect.top - 4,
-                                    "text": str(event["damage"]), "color": RED,
-                                    "size": 22, "t": 0.0, "dur": 0.55})
+                                    "text": str(event["damage"]), "color": num_color,
+                                    "size": 30 if weak else 22,
+                                    "t": 0.0, "dur": 0.55})
+                    if element != "phys":
+                        self.fx.append({"kind": "burst", "element": element,
+                                        "layer": "grid",
+                                        "cx": rect.centerx, "cy": rect.centery,
+                                        "color": color, "t": 0.0, "dur": 0.5})
         elif kind == "heal":
             slot = event.get("slot")
-            if slot is None:
-                return
-            rect = self._grid_slot_rect(slot)
-            self.fx.append({"kind": "sparkle", "slot": slot, "t": 0.0, "dur": 0.6})
-            self.fx.append({"kind": "number", "layer": "grid",
-                            "x": rect.centerx, "y": rect.top - 4,
-                            "text": f"+{event['amount']}", "color": GREEN,
-                            "size": 22, "t": 0.0, "dur": 0.6})
+            if slot is not None:
+                rect = self._grid_slot_rect(slot)
+                self.fx.append({"kind": "sparkle", "slot": slot, "t": 0.0, "dur": 0.6})
+                self.fx.append({"kind": "number", "layer": "grid",
+                                "x": rect.centerx, "y": rect.top - 4,
+                                "text": f"+{event['amount']}", "color": GREEN,
+                                "size": 22, "t": 0.0, "dur": 0.6})
+            elif "target_id" in event:
+                # An enemy healed a fellow enemy: green +N over its
+                # sprite (enemies have no party-grid slot).
+                pos = enemy_pos.get(event["target_id"])
+                if pos is None:
+                    return
+                cx, y_bottom, w, h = pos
+                self.fx.append({"kind": "number", "layer": "enemy", "x": cx,
+                                "y": max(y_bottom - h + 6, 10),
+                                "text": f"+{event['amount']}", "color": GREEN,
+                                "size": 22, "t": 0.0, "dur": 0.6})
         elif kind == "defend":
             slot = event.get("slot")
             if slot is not None:
@@ -2627,20 +2784,25 @@ class Game:
                                  (w, int(h * 0.6)), 3)
                 overlay.set_alpha(int(255 * (1 - p)))
                 surface.blit(overlay, (f["cx"] - w // 2, f["y"]))
-            elif kind == "burst":
-                size = 170
-                overlay = pygame.Surface((size, size), pygame.SRCALPHA)
-                cx = cy = size // 2
-                pygame.draw.circle(overlay, f["color"], (cx, cy),
-                                   int(12 + 60 * p), 3)
-                for i in range(6):
-                    ang = math.radians(i * 60 + 15)
-                    r = 20 + 55 * p
-                    px = int(cx + r * math.cos(ang))
-                    py = int(cy + r * math.sin(ang))
-                    pygame.draw.circle(overlay, f["color"], (px, py), 4)
-                overlay.set_alpha(int(255 * (1 - p)))
-                surface.blit(overlay, (f["cx"] - size // 2, f["cy"] - size // 2))
+            elif kind == "burst" and f.get("layer") != "grid":
+                self._draw_burst(surface, f, p)
+
+    @staticmethod
+    def _draw_burst(surface, f, p):
+        """Elemental burst: an expanding ring with six sparks."""
+        size = 170
+        overlay = pygame.Surface((size, size), pygame.SRCALPHA)
+        cx = cy = size // 2
+        pygame.draw.circle(overlay, f["color"], (cx, cy),
+                           int(12 + 60 * p), 3)
+        for i in range(6):
+            ang = math.radians(i * 60 + 15)
+            r = 20 + 55 * p
+            px = int(cx + r * math.cos(ang))
+            py = int(cy + r * math.sin(ang))
+            pygame.draw.circle(overlay, f["color"], (px, py), 4)
+        overlay.set_alpha(int(255 * (1 - p)))
+        surface.blit(overlay, (f["cx"] - size // 2, f["cy"] - size // 2))
 
     def _draw_grid_fx(self, surface):
         """Flashes, sparkles, shields and numbers over the party grid."""
@@ -2676,6 +2838,10 @@ class Game:
                                    max(1, radius), 3)
                 overlay.set_alpha(int(255 * (1 - p)))
                 surface.blit(overlay, rect)
+            elif kind == "burst":
+                # An enemy skill cast bursting over an ally's square
+                # (drawn here so the opaque grid doesn't cover it).
+                self._draw_burst(surface, f, p)
 
     # -- rendering --------------------------------------------------------
     def render(self, surface):
