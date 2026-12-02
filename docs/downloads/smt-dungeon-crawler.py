@@ -1116,9 +1116,10 @@ class Party:
 
     def ally_count(self):
         """Number of allies the status screen lists: the Hero plus
-        each living recruited demon (dead demons are removed from
-        the party when they fall in battle, so this is every demon)."""
-        return 1 + len([d for d in self.demons if d.is_alive()])
+        each recruited demon, fallen (0 HP) ones included — a fallen
+        demon stays in the party until released or revived at the
+        healing spring."""
+        return 1 + len(self.demons)
 
     def ally_info(self, idx):
         """Status readout for one ally: idx 0 = Hero, 1+ = recruited
@@ -1137,7 +1138,7 @@ class Party:
                     "skills": [s for s in self.skills if s in SKILLS],
                     "weak": [], "resist": [],
                     "color": (255, 210, 90)}  # matches ui.GOLD
-        demons = [d for d in self.demons if d.is_alive()]
+        demons = self.demons  # fallen (0 HP) demons are listed too
         if not 1 <= idx <= len(demons):
             return None
         demon = demons[idx - 1]
@@ -1162,17 +1163,22 @@ class Party:
     def use_item(self, name, target="hero"):
         if self.items.get(name, 0) <= 0:
             return False, "No such item."
-        self.items[name] -= 1
         info = ITEMS.get(name, {"heal": 30})
         if target == "hero":
+            self.items[name] -= 1
             self.hp = min(self.max_hp, self.hp + info.get("heal", 0))
             self.mp = min(self.max_mp, self.mp + info.get("mp", 0))
             return True, f"Used {name} on Hero."
         # Demon target: a Demon object (by identity), or a demon name.
         # A name heals only the first match — never every same-name
-        # demon in the party.
+        # demon in the party. Resolved before the item is consumed:
+        # a fallen demon can't be helped by an item (only the
+        # healing spring revives), so refuse without spending it.
         demon = target if isinstance(target, Demon) else next(
             (d for d in self.demons if d.name == target), None)
+        if demon is not None and not demon.is_alive():
+            return False, f"{demon.name} has fallen."
+        self.items[name] -= 1
         if demon is not None:
             demon.heal(info.get("heal", 0))
             demon.mp = min(demon.max_mp, demon.mp + info.get("mp", 0))
@@ -1190,12 +1196,12 @@ class Party:
         """Release one recruited demon from the party (no fusion
         needed), freeing its slot so another demon can be
         recruited. idx uses the ally_info convention: 0 = Hero
-        (refused — the Hero can't be released), 1+ = living
-        recruited demons in party order. Returns the released
-        Demon, or None when refused / out of range."""
+        (refused — the Hero can't be released), 1+ = recruited
+        demons in party order, fallen included. Returns the
+        released Demon, or None when refused / out of range."""
         if idx < 1:
             return None
-        demons = [d for d in self.demons if d.is_alive()]
+        demons = self.demons
         if idx > len(demons):
             return None
         demon = demons[idx - 1]
@@ -1216,7 +1222,7 @@ class Party:
             return None
         a = next((d for d in self.demons if d.name == name_a), None)
         b = next((d for d in self.demons if d.name == name_b), None)
-        if not a or not b or a is b:
+        if not a or not b or a is b or not a.is_alive() or not b.is_alive():
             return None
         # No duplicates: fusion must not create a second copy of a
         # species already in the party (the two ingredients being
@@ -1574,8 +1580,8 @@ class Battle:
             skill_name = self.rng.choice(skills)
         # Same targeting flavour as a physical hit.
         target = None
-        if self.party.demons and self.rng.random() < 0.4:
-            target = self.rng.choice(self.party.demons)
+        if demons and self.rng.random() < 0.4:
+            target = self.rng.choice(demons)
         self._enemy_skill_hit(enemy, skill_name, target)
         return True
 
@@ -1621,14 +1627,15 @@ class Battle:
                             "slot": slot})
         if target is not None and not target.is_alive():
             self.log.append(f"{target.name} was defeated!")
-            self.party.demons = [d for d in self.party.demons if d.is_alive()]
+            target.guarding = False  # fallen: stays in party at 0 HP
 
     def _enemy_physical(self, enemy):
         # Enemies sometimes target a demon instead (they soak damage).
         # A demon target takes the hit against its own Defense and
         # phys affinity, exactly as for a skill; the Hero is neutral.
-        if self.party.demons and self.rng.random() < 0.4:
-            target = self.rng.choice(self.party.demons)
+        living = [d for d in self.party.demons if d.is_alive()]
+        if living and self.rng.random() < 0.4:
+            target = self.rng.choice(living)
             mult = target.affinity("phys")
             dmg = max(1, int((enemy.attack * 0.9 - target.defense * 0.4) * mult))
             guarded = getattr(target, "guarding", False)
@@ -1652,7 +1659,7 @@ class Battle:
                                 "slot": self._ally_slot_index(target)})
             if not target.is_alive():
                 self.log.append(f"{target.name} was defeated!")
-                self.party.demons = [d for d in self.party.demons if d.is_alive()]
+                target.guarding = False  # fallen: stays in party at 0 HP
         else:
             dmg = max(1, int(enemy.attack * 0.9 - self.party.defense * 0.4))
             self.party.hp = max(0, self.party.hp - dmg)
@@ -3178,12 +3185,12 @@ class Game:
             self.status_confirm_release = False
             return
         elif key == pygame.K_f:
-            if len(self.party.demons) >= 2:
+            if len([d for d in self.party.demons if d.is_alive()]) >= 2:
                 self.state = "fusion"
                 self.fusion_idx = 0
                 self.fusion_selected = []
             else:
-                self.log_lines.append("Fusion needs at least 2 demons in your party.")
+                self.log_lines.append("Fusion needs at least 2 living demons in your party.")
             return
         elif key in (pygame.K_F5, pygame.K_5):
             self._stash_opened()
@@ -3394,7 +3401,7 @@ class Game:
             self._resolve_battle_end()
 
     def _handle_fusion_key(self, key):
-        demons = self.party.demons
+        demons = [d for d in self.party.demons if d.is_alive()]
         if key == pygame.K_ESCAPE:
             self.state = "explore"
             return
@@ -3799,7 +3806,8 @@ class Game:
         if self.state == "fusion":
             draw_panel(surface, pygame.Rect(200, 100, 560, 340))
             draw_text(surface, "DEMON FUSION — pick two demons", 240, 120, GOLD, 24)
-            draw_menu(surface, [f"{d.name}  Lv.{d.level}  HP {d.hp}/{d.max_hp}" for d in self.party.demons],
+            draw_menu(surface, [f"{d.name}  Lv.{d.level}  HP {d.hp}/{d.max_hp}"
+                                for d in self.party.demons if d.is_alive()],
                       self.fusion_idx, 240, 170)
             draw_text(surface, f"Selected: {', '.join(self.fusion_selected) or '—'}", 240, 380, CYAN, 20)
             draw_text(surface, "ENTER select  ESC cancel", 240, 410, WHITE, 18)

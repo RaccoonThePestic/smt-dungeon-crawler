@@ -311,8 +311,8 @@ class Battle:
             skill_name = self.rng.choice(skills)
         # Same targeting flavour as a physical hit.
         target = None
-        if self.party.demons and self.rng.random() < 0.4:
-            target = self.rng.choice(self.party.demons)
+        if demons and self.rng.random() < 0.4:
+            target = self.rng.choice(demons)
         self._enemy_skill_hit(enemy, skill_name, target)
         return True
 
@@ -358,14 +358,15 @@ class Battle:
                             "slot": slot})
         if target is not None and not target.is_alive():
             self.log.append(f"{target.name} was defeated!")
-            self.party.demons = [d for d in self.party.demons if d.is_alive()]
+            target.guarding = False  # fallen: stays in party at 0 HP
 
     def _enemy_physical(self, enemy):
         # Enemies sometimes target a demon instead (they soak damage).
         # A demon target takes the hit against its own Defense and
         # phys affinity, exactly as for a skill; the Hero is neutral.
-        if self.party.demons and self.rng.random() < 0.4:
-            target = self.rng.choice(self.party.demons)
+        living = [d for d in self.party.demons if d.is_alive()]
+        if living and self.rng.random() < 0.4:
+            target = self.rng.choice(living)
             mult = target.affinity("phys")
             dmg = max(1, int((enemy.attack * 0.9 - target.defense * 0.4) * mult))
             guarded = getattr(target, "guarding", False)
@@ -389,7 +390,7 @@ class Battle:
                                 "slot": self._ally_slot_index(target)})
             if not target.is_alive():
                 self.log.append(f"{target.name} was defeated!")
-                self.party.demons = [d for d in self.party.demons if d.is_alive()]
+                target.guarding = False  # fallen: stays in party at 0 HP
         else:
             dmg = max(1, int(enemy.attack * 0.9 - self.party.defense * 0.4))
             self.party.hp = max(0, self.party.hp - dmg)

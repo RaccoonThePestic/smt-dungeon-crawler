@@ -442,12 +442,12 @@ class Game:
             self.status_confirm_release = False
             return
         elif key == pygame.K_f:
-            if len(self.party.demons) >= 2:
+            if len([d for d in self.party.demons if d.is_alive()]) >= 2:
                 self.state = "fusion"
                 self.fusion_idx = 0
                 self.fusion_selected = []
             else:
-                self.log_lines.append("Fusion needs at least 2 demons in your party.")
+                self.log_lines.append("Fusion needs at least 2 living demons in your party.")
             return
         elif key in (pygame.K_F5, pygame.K_5):
             from .save import save_game
@@ -660,7 +660,7 @@ class Game:
             self._resolve_battle_end()
 
     def _handle_fusion_key(self, key):
-        demons = self.party.demons
+        demons = [d for d in self.party.demons if d.is_alive()]
         if key == pygame.K_ESCAPE:
             self.state = "explore"
             return
@@ -1065,7 +1065,8 @@ class Game:
         if self.state == "fusion":
             draw_panel(surface, pygame.Rect(200, 100, 560, 340))
             draw_text(surface, "DEMON FUSION — pick two demons", 240, 120, GOLD, 24)
-            draw_menu(surface, [f"{d.name}  Lv.{d.level}  HP {d.hp}/{d.max_hp}" for d in self.party.demons],
+            draw_menu(surface, [f"{d.name}  Lv.{d.level}  HP {d.hp}/{d.max_hp}"
+                                for d in self.party.demons if d.is_alive()],
                       self.fusion_idx, 240, 170)
             draw_text(surface, f"Selected: {', '.join(self.fusion_selected) or '—'}", 240, 380, CYAN, 20)
             draw_text(surface, "ENTER select  ESC cancel", 240, 410, WHITE, 18)
