@@ -520,6 +520,7 @@ class SmokeTest(unittest.TestCase):
         game.party.max_hp = 9999
         game.party.hp = 9999
         game.start_battle([Demon("Minotaur")])
+        game.update(1.0)  # run out the encounter intro
         surf = pygame.Surface((960, 540))
         game.handle_key(pygame.K_RETURN)  # Hero FIGHT -> Pixie's turn
         game.handle_key(pygame.K_RETURN)  # Pixie FIGHT -> enemy turn
@@ -576,6 +577,7 @@ class SmokeTest(unittest.TestCase):
         game.handle_key(pygame.K_RETURN)
         game.party.recruit(Demon("Pixie"))
         game.start_battle([Demon("Slime"), Demon("Slime")])
+        game.update(1.0)  # run out the encounter intro
         surf = pygame.Surface((960, 540))
         game.handle_key(pygame.K_RETURN)  # Hero FIGHT
         game.render(surf)  # drains events into fx
@@ -593,6 +595,7 @@ class SmokeTest(unittest.TestCase):
         pixie = Demon("Pixie")
         game.party.recruit(pixie)
         game.start_battle([Demon("Slime")])
+        game.update(1.0)  # run out the encounter intro
         surf = pygame.Surface((960, 540))
         game.handle_key(pygame.K_RETURN)  # Hero FIGHT -> Pixie's turn
         game.handle_key(pygame.K_RIGHT)   # SKILL
@@ -614,6 +617,7 @@ class SmokeTest(unittest.TestCase):
         game.party.hp = 20
         pixie.hp = 5
         game.start_battle([Demon("Slime"), Demon("Slime")])
+        game.update(1.0)  # run out the encounter intro
         self.assertEqual(game.battle.current_actor_name(), "Hero")
         game.handle_key(pygame.K_RIGHT)  # FIGHT -> SKILL
         game.handle_key(pygame.K_RETURN)  # open skill submenu
@@ -636,6 +640,7 @@ class SmokeTest(unittest.TestCase):
         game = Game(rng=random.Random(1))
         game.handle_key(pygame.K_RETURN)
         game.start_battle([Demon("Slime")])
+        game.update(1.0)  # run out the encounter intro
         game.handle_key(pygame.K_RIGHT)
         game.handle_key(pygame.K_RETURN)
         game.handle_key(pygame.K_DOWN)  # Dia
@@ -724,6 +729,7 @@ class SmokeTest(unittest.TestCase):
         game.party.hp = 20
         pixie.hp = 5
         game.start_battle([Demon("Slime"), Demon("Slime")])
+        game.update(1.0)  # run out the encounter intro
         self.assertEqual(game.battle.current_actor_name(), "Hero")
         # BATTLE_MENU = [FIGHT, SKILL, TALK, ITEM, FLEE]: 3 Rights to ITEM.
         for _ in range(3):
@@ -749,6 +755,7 @@ class SmokeTest(unittest.TestCase):
         game.handle_key(pygame.K_RETURN)
         game.party.recruit(Demon("Pixie"))
         game.start_battle([Demon("Slime")])
+        game.update(1.0)  # run out the encounter intro
         for _ in range(3):
             game.handle_key(pygame.K_RIGHT)
         game.handle_key(pygame.K_RETURN)
@@ -768,6 +775,7 @@ class SmokeTest(unittest.TestCase):
         game.handle_key(pygame.K_RETURN)
         game.party.hp = 10
         game.start_battle([Demon("Slime")])
+        game.update(1.0)  # run out the encounter intro
         for _ in range(3):
             game.handle_key(pygame.K_RIGHT)
         game.handle_key(pygame.K_RETURN)
@@ -802,6 +810,7 @@ class SmokeTest(unittest.TestCase):
         game.party.recruit(pixie)
         pixie.hp = 5
         game.start_boss_battle()
+        game.update(1.0)  # run out the encounter intro
         # Boss menu is [FIGHT, SKILL, ITEM]: 2 Rights to ITEM.
         game.handle_key(pygame.K_RIGHT)
         game.handle_key(pygame.K_RIGHT)
@@ -856,6 +865,7 @@ class SmokeTest(unittest.TestCase):
         game.party.recruit(Demon("Pixie"))
         game.state = "explore"
         game.start_battle(enemies=[Demon("Slime"), Demon("Pixie")])
+        game.update(1.0)  # run out the encounter intro
         surf = pygame.Surface((960, 540))
         game.render(surf)  # hero turn, party grid + command row
         self.assertEqual(game.battle_menu_idx, 0)
@@ -1007,6 +1017,7 @@ class SmokeTest(unittest.TestCase):
         game = Game(rng=random.Random(1))
         game.handle_key(pygame.K_RETURN)
         game.start_battle(enemies=[Demon("Pixie"), Demon("Kodama")])
+        game.update(1.0)  # run out the encounter intro
         menu = game._battle_menu()
         self.assertIn("ANALYZE", menu)
         hp_before = game.party.hp
@@ -1031,6 +1042,7 @@ class SmokeTest(unittest.TestCase):
         game = Game(rng=random.Random(1))
         game.handle_key(pygame.K_RETURN)
         game.start_battle(enemies=[Demon("Pixie"), Demon("Kodama")])
+        game.update(1.0)  # run out the encounter intro
         game.battle_menu_idx = game._battle_menu().index("ANALYZE")
         game.handle_key(pygame.K_RETURN)
         self.assertEqual(game.submenu, "analyze")
@@ -1050,6 +1062,7 @@ class SmokeTest(unittest.TestCase):
         game.handle_key(pygame.K_RETURN)
         game.party.recruit(Demon("Pixie"))
         game.start_battle(enemies=[Demon("Minotaur")])
+        game.update(1.0)  # run out the encounter intro
         game.handle_key(pygame.K_RETURN)  # Hero FIGHTs -> demon's turn
         self.assertEqual(game.battle.current_actor_name(), "Pixie")
         self.assertEqual(game._battle_menu(), ["FIGHT", "SKILL", "DEFEND"])
@@ -1062,6 +1075,7 @@ class SmokeTest(unittest.TestCase):
         game = Game(rng=random.Random(1))
         game.handle_key(pygame.K_RETURN)
         game.start_boss_battle()
+        game.update(1.0)  # run out the encounter intro
         self.assertEqual(game._battle_menu(),
                          ["FIGHT", "SKILL", "ITEM", "ANALYZE"])
         game.battle_menu_idx = game._battle_menu().index("ANALYZE")
@@ -1640,6 +1654,7 @@ class SmokeTest(unittest.TestCase):
         game.handle_key(pygame.K_RETURN)
         big = Demon("Minotaur", data={"Minotaur": {"sprite_scale": 2.0}})
         game.start_battle([big])
+        game.update(1.0)  # run out the encounter intro
         surf = pygame.Surface((960, 540))
         game.render(surf)
         gold = [(x, y) for x in range(640, 661) for y in range(35, 61)
@@ -1814,6 +1829,91 @@ class SmokeTest(unittest.TestCase):
             demon = Demon(name, data=merged)
             self.assertTrue(battle.demon_skill_options(demon),
                             f"merged {name} SKILL menu is empty")
+
+    def test_encounter_intro_transform(self):
+        # Battle start begins the intro: enemies scale up from 0.3x
+        # and fade in over INTRO_DURATION (ease-out). Boss battles
+        # get the same intro. No intro -> identity transform.
+        from src.game import INTRO_DURATION
+        game = Game(rng=random.Random(1))
+        self.assertIsNone(game.battle_intro_t)
+        self.assertEqual(game._intro_transform(), (1.0, 255))
+        game.handle_key(pygame.K_RETURN)
+        game.start_battle([Demon("Slime")])
+        self.assertEqual(game.battle_intro_t, 0.0)
+        scale, alpha = game._intro_transform()
+        self.assertAlmostEqual(scale, 0.3)
+        self.assertEqual(alpha, 0)
+        game.update(INTRO_DURATION / 2)
+        scale, alpha = game._intro_transform()
+        # Ease-out: past halfway in value by half the time.
+        self.assertGreater(scale, 0.7)
+        self.assertLess(scale, 1.0)
+        self.assertGreater(alpha, 127)
+        self.assertLess(alpha, 255)
+        game.update(INTRO_DURATION)  # well past the end
+        self.assertIsNone(game.battle_intro_t)
+        self.assertEqual(game._intro_transform(), (1.0, 255))
+        # The boss battle intro works the same way.
+        game.start_boss_battle()
+        self.assertEqual(game.battle_intro_t, 0.0)
+        scale, alpha = game._intro_transform()
+        self.assertLess(scale, 1.0)
+        self.assertLess(alpha, 255)
+
+    def test_encounter_intro_input_lock_and_skip(self):
+        # During the intro battle keys do not act; the first keypress
+        # skips the intro (without also acting), and input then
+        # works exactly as before.
+        game = Game(rng=random.Random(1))
+        game.handle_key(pygame.K_RETURN)
+        game.start_battle([Demon("Slime")])
+        # A menu key during the intro: skips it, menu unmoved.
+        game.handle_key(pygame.K_RIGHT)
+        self.assertIsNone(game.battle_intro_t)
+        self.assertEqual(game.battle_menu_idx, 0)
+        # The next key acts normally.
+        game.handle_key(pygame.K_RIGHT)
+        self.assertEqual(game.battle_menu_idx, 1)
+        # ENTER during the intro must not attack: it only skips.
+        game.start_battle([Demon("Slime")])
+        slime = game.battle.enemies[0]
+        hp_before = slime.hp
+        game.handle_key(pygame.K_RETURN)
+        self.assertIsNone(game.battle_intro_t)
+        self.assertEqual(slime.hp, hp_before)
+        self.assertEqual(game.battle.current_actor_name(), "Hero")
+        self.assertEqual(game.battle.state, "menu")
+        # After the skip, FIGHT works as before.
+        game.handle_key(pygame.K_RETURN)
+        self.assertLess(slime.hp, hp_before)
+
+    def test_encounter_intro_renders_mid_intro(self):
+        # Mid-intro frames render without crashing (two enemies and
+        # the tall boss sprite), the enemy is visibly faded/smaller
+        # than after the intro, and the command row band is empty
+        # until the intro completes.
+        from src.game import INTRO_DURATION
+        game = Game(rng=random.Random(1))
+        game.handle_key(pygame.K_RETURN)
+        game.start_battle([Demon("Slime"), Demon("Pixie")])
+        game.update(INTRO_DURATION * 0.4)
+        mid = pygame.Surface((960, 540))
+        game.render(mid)
+        game.update(INTRO_DURATION)
+        done = pygame.Surface((960, 540))
+        game.render(done)
+        # Enemy area and command-row band both change once the intro
+        # completes (sprite at full size/alpha, command row drawn).
+        def band_differs(y0, y1):
+            return any(mid.get_at((x, y)) != done.get_at((x, y))
+                       for x in range(0, 960, 7) for y in range(y0, y1, 3))
+        self.assertTrue(band_differs(60, 200), "enemy did not grow/fade in")
+        self.assertTrue(band_differs(228, 258), "command row not hidden mid-intro")
+        # Boss battle mid-intro renders too (tall Minotaur sprite).
+        game.start_boss_battle()
+        game.update(INTRO_DURATION * 0.4)
+        game.render(pygame.Surface((960, 540)))
 
 
 if __name__ == "__main__":

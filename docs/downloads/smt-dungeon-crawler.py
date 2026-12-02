@@ -2452,6 +2452,7 @@ def target_marker_points(cx, sprite_top_y, sprite_w=None):
             (left - 16, MARKER_SIDE_Y - 9),
             (left - 16, MARKER_SIDE_Y + 9)]
 ENCOUNTER_CHANCE = 1 / 7
+INTRO_DURATION = 0.7  # seconds: enemies scale/fade in at battle start
 
 
 def _shade(color, factor):
@@ -2549,6 +2550,7 @@ class Game:
         self.clock = None
         self.fx = []  # active battle animation effects (see _spawn_fx)
         self._enemy_screen_pos = {}  # id(enemy) -> (cx, y_bottom, w, h)
+        self.battle_intro_t = None  # secs into encounter intro; None = none/complete
 
     # -- floors ----------------------------------------------------------
     def _load_floor(self, idx):
@@ -2641,6 +2643,7 @@ class Game:
         self.battle_menu_idx = 0
         self.fx = []
         self._enemy_screen_pos = {}
+        self.battle_intro_t = 0.0  # enemies scale/fade in (see _intro_transform)
         self.audio.play_sfx("encounter")
 
     def start_boss_battle(self):
@@ -2654,6 +2657,7 @@ class Game:
         self.battle_menu_idx = 0
         self.fx = []
         self._enemy_screen_pos = {}
+        self.battle_intro_t = 0.0  # enemies scale/fade in (see _intro_transform)
         self.audio.play_sfx("encounter")
 
     def _resolve_battle_end(self):
@@ -2792,6 +2796,12 @@ class Game:
         b = self.battle
         if b is None:
             self.state = "explore"
+            return
+        if self.battle_intro_t is not None:
+            # Encounter intro: enemies are still appearing. Any
+            # key skips straight to the command row; the key
+            # itself does not also act.
+            self.battle_intro_t = None
             return
         if b.state in ("win", "lose", "recruited", "fled"):
             if key in (pygame.K_RETURN, pygame.K_SPACE):
@@ -3262,6 +3272,8 @@ class Game:
         self._draw_markers(sub)
         b = self.battle
         if b:
+            intro_scale, intro_alpha = self._intro_transform()
+            intro_active = self.battle_intro_t is not None
             living = [e for e in b.enemies if e.is_alive()]
             # Centre the group, so one enemy stands in the middle
             # instead of off to the left; each sprite is bottom-anchored
@@ -3281,8 +3293,8 @@ class Game:
                 # Base 160px, times the demon's sprite_scale (demons.json).
                 # The 128x128 canvas already preserves the art's aspect
                 # ratio, so scaling it uniformly cannot stretch it.
-                w = max(1, int(160 * info["scale"]))
-                h = max(1, int(160 * info["scale"]))
+                w = max(1, int(160 * info["scale"] * intro_scale))
+                h = max(1, int(160 * info["scale"] * intro_scale))
                 cx = start_x + i * slot_w + slot_w // 2
                 cur_pos[id(enemy)] = (cx, 198 + info["offset_y"], w, h)
             enemy_pos = dict(self._enemy_screen_pos)
@@ -3295,9 +3307,11 @@ class Game:
             for i, enemy in enumerate(living):
                 info = self.assets.demon_sprite_info(enemy)
                 sprite = info["surface"]
-                w = max(1, int(160 * info["scale"]))
-                h = max(1, int(160 * info["scale"]))
+                w = max(1, int(160 * info["scale"] * intro_scale))
+                h = max(1, int(160 * info["scale"] * intro_scale))
                 scaled = pygame.transform.scale(sprite, (w, h))
+                if intro_alpha < 255:
+                    scaled.set_alpha(intro_alpha)
                 cx, y_bottom, _, _ = cur_pos[id(enemy)]
                 dx, dy, flash_alpha = offsets.get(id(enemy), (0, 0, 0))
                 draw_cx = cx + layer_dx + dx
@@ -3309,22 +3323,26 @@ class Game:
                 # tall for a marker above it (see
                 # target_marker_points). Drawn after the sprite, so
                 # it stays visible on top of it.
-                if enemy is target:
+                if enemy is target and not intro_active:
                     pygame.draw.polygon(surface, GOLD,
                                         target_marker_points(draw_cx, y, w))
                 if flash_alpha > 0:
                     flash = pygame.Surface((w, h), pygame.SRCALPHA)
                     flash.fill((255, 255, 255, flash_alpha))
                     surface.blit(flash, (x, y))
-                label = f"{enemy.name}  HP {enemy.hp}/{enemy.max_hp}"
-                draw_text(surface, label, draw_cx - len(label) * 5, 204, WHITE, 20)
+                if not intro_active:
+                    label = f"{enemy.name}  HP {enemy.hp}/{enemy.max_hp}"
+                    draw_text(surface, label, draw_cx - len(label) * 5, 204, WHITE, 20)
             self._draw_enemy_fx(surface)
             ended = b.state in ("win", "lose", "recruited", "fled")
-            # Prompt bar: what to do / outcome.
-            draw_panel(surface, pygame.Rect(8, 262, 944, 26))
+            # Prompt bar: what to do / outcome. Hidden during the
+            # encounter intro — it appears with the command row
+            # once the enemies have finished appearing.
+            if not intro_active:
+                draw_panel(surface, pygame.Rect(8, 262, 944, 26))
             if ended:
                 draw_text(surface, "Press ENTER to continue", 16, 266, GOLD, 18)
-            else:
+            elif not intro_active:
                 actor = b.current_actor()
                 if self.submenu == "heal":
                     prompt = f"Heal whom with {self.pending_skill}?"
@@ -3343,9 +3361,12 @@ class Game:
                               640, 267, CYAN, 16)
             if not ended:
                 # Horizontal command row (Left/Right), then either the
-                # log or an open submenu in the band below it.
-                draw_command_row(surface, self._battle_menu(), self.battle_menu_idx,
-                                 8, 228, 944, h=30)
+                # log or an open submenu in the band below it. The
+                # command row is hidden during the encounter intro;
+                # the log still shows.
+                if not intro_active:
+                    draw_command_row(surface, self._battle_menu(), self.battle_menu_idx,
+                                     8, 228, 944, h=30)
                 if self.submenu == "analyze":
                     draw_enemy_info(surface, b.enemy_info(), 8, 290, 460)
                 elif self.submenu:
@@ -3371,12 +3392,29 @@ class Game:
             self._draw_grid_fx(surface)
 
     # -- main loop ---------------------------------------------------------
+    def _intro_transform(self):
+        """(scale, alpha) for enemies during the encounter intro.
+
+        Enemies grow from 0.3x and fade in over INTRO_DURATION
+        seconds with an ease-out curve. (1.0, 255) when no intro
+        is running, so normal rendering is unchanged."""
+        if self.battle_intro_t is None:
+            return 1.0, 255
+        p = min(1.0, self.battle_intro_t / INTRO_DURATION)
+        eased = 1.0 - (1.0 - p) ** 2  # ease-out
+        return 0.3 + 0.7 * eased, int(255 * eased)
+
     def update(self, dt):
-        """Advance battle fx (in every state) and view transitions
-        (turn/step sweep, explore only) by dt seconds."""
+        """Advance battle fx and the encounter intro (in every
+        state) and view transitions (turn/step sweep, explore
+        only) by dt seconds."""
         for f in self.fx:
             f["t"] += dt
         self.fx = [f for f in self.fx if f["t"] < f["dur"]]
+        if self.battle_intro_t is not None:
+            self.battle_intro_t += dt
+            if self.battle_intro_t >= INTRO_DURATION:
+                self.battle_intro_t = None
         if self.state == "explore":
             self.player.update(dt)
 
