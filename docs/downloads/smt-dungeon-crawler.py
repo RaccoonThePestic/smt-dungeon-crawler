@@ -2634,16 +2634,33 @@ class AudioManager:
         src = self._music_source(name)
         if not src:
             return
+        kind, obj = src
         try:
             import pygame
-            kind, obj = src
-            if kind == "synth":
-                pygame.mixer.music.load(obj)
-            else:
-                pygame.mixer.music.load(obj)
+            pygame.mixer.music.load(obj)
             pygame.mixer.music.play(-1)
         except Exception as exc:  # noqa: BLE001
-            log.warning("Could not play music %s: %s", name, exc)
+            # The browser (pygbag) build cannot load music from an
+            # in-memory BytesIO; writing the synth WAV to a real file
+            # and loading by path works there. Desktop never reaches
+            # this fallback (BytesIO load succeeds), so desktop
+            # behaviour is unchanged.
+            if kind != "synth":
+                log.warning("Could not play music %s: %s", name, exc)
+                return
+            try:
+                import pygame
+                obj.seek(0)
+                # Extension built dynamically: pygbag rewrites ".wav"
+                # literals to ".ogg" when packaging, which would
+                # mislabel these WAV bytes in the browser build.
+                tmp_music = "synth_music" + ".w" + "av"
+                with open(tmp_music, "wb") as fh:
+                    fh.write(obj.read())
+                pygame.mixer.music.load(tmp_music)
+                pygame.mixer.music.play(-1)
+            except Exception as exc2:  # noqa: BLE001
+                log.warning("Could not play music %s: %s", name, exc2)
 
     def play_sfx(self, name):
         if not self.enabled or not self.assets:
