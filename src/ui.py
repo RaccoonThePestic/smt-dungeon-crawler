@@ -163,6 +163,10 @@ def draw_automap(surface, floor_map, player, x=560, y=8, cell=14):
     draw_text(surface, "AUTOMAP  (M to close)", x + 8, y + 4, CYAN, 16)
     for ty in range(floor_map.h):
         for tx in range(floor_map.w):
+            # Fog of war: only tiles the player has stepped on (or
+            # next to) are drawn; the rest stay blank panel.
+            if not floor_map.is_revealed(tx, ty):
+                continue
             tile = floor_map.tile_at(tx, ty)
             if tile == "#":
                 color = (70, 60, 110)

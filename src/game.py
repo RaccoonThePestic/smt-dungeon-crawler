@@ -98,9 +98,13 @@ class Game:
         # Opened chest indices per floor, kept across floor changes and
         # save/load so a chest can never be looted twice.
         self._opened_by_floor = {}
+        # Stepped-on tiles per floor (automap fog of war), kept the
+        # same way so each floor remembers where you have walked.
+        self._visited_by_floor = {}
         self.floor_map = self._load_floor(0)
         self.player = Player()
         self.player.set_start(self.floor_map)
+        self.floor_map.mark_visited(*self.player.pos)
         self.state = "title"  # title, explore, battle, fusion, win, gameover
         self.show_map = False
         self.log_lines = ["You enter the dungeon. Find the stairs down..."]
@@ -130,18 +134,24 @@ class Game:
         if floor_map is None:
             floor_map = FloorMap.builtin(idx)
         floor_map.opened_chests = set(self._opened_by_floor.get(idx, ()))
+        floor_map.visited = {tuple(t) for t in self._visited_by_floor.get(idx, ())}
         return floor_map
 
     def _stash_opened(self):
         self._opened_by_floor[self.floor_index] = set(self.floor_map.opened_chests)
 
+    def _stash_visited(self):
+        self._visited_by_floor[self.floor_index] = set(self.floor_map.visited)
+
     def descend(self):
         self._stash_opened()
+        self._stash_visited()
         self.floor_index += 1
         if self.floor_index > 2:
             self.floor_index = 2
         self.floor_map = self._load_floor(self.floor_index)
         self.player.set_start(self.floor_map)
+        self.floor_map.mark_visited(*self.player.pos)
         self.log_lines.append(f"You descend to Floor {self.floor_index + 1}. It feels stronger here...")
 
     # -- encounters / tiles ----------------------------------------------
@@ -149,6 +159,7 @@ class Game:
         if not moved or self.state != "explore":
             return
         x, y = self.player.pos
+        self.floor_map.mark_visited(x, y)
         idx, chest = self.floor_map.chest_at(x, y)
         if chest is not None:
             self.floor_map.opened_chests.add(idx)
@@ -253,8 +264,10 @@ class Game:
         elif key == pygame.K_F5:
             from .save import save_game
             self._stash_opened()
+            self._stash_visited()
             save_game(self.party, self.floor_index, self.player,
-                      opened_chests=self._opened_by_floor)
+                      opened_chests=self._opened_by_floor,
+                      visited_tiles=self._visited_by_floor)
             self.log_lines.append("Game saved.")
             return
         elif key == pygame.K_F9:
@@ -265,10 +278,16 @@ class Game:
                 # Older saves have no opened_chests key: treat as none open.
                 self._opened_by_floor = {
                     int(k): set(v) for k, v in data.get("opened_chests", {}).items()}
+                # Older saves have no visited_tiles key either: the
+                # automap then starts blank except the loaded tile.
+                self._visited_by_floor = {
+                    int(k): {tuple(t) for t in v}
+                    for k, v in data.get("visited_tiles", {}).items()}
                 self.floor_map = self._load_floor(self.floor_index)
                 self.player.x, self.player.y = data["player"]["x"], data["player"]["y"]
                 self.player.direction = data["player"]["direction"]
                 self.player.sync_view()
+                self.floor_map.mark_visited(*self.player.pos)
                 self.party = Party.from_dict(data["party"], demon_data=self.demon_defs)
                 self.log_lines.append("Game loaded.")
             return

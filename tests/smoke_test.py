@@ -1210,6 +1210,96 @@ class SmokeTest(unittest.TestCase):
         self.assertEqual(ragged.tile_at(3, 1), "#")
         self.assertTrue(ragged.is_wall(3, 1))
 
+    def test_automap_fog_of_war_reveal(self):
+        # Fog of war: a tile shows on the automap only once stepped
+        # on (or next to a stepped tile). A fresh floor reveals just
+        # the start tile and its four neighbours.
+        m = FloorMap.builtin(0)
+        self.assertFalse(m.is_revealed(*m.start))
+        m.mark_visited(*m.start)
+        sx, sy = m.start
+        self.assertTrue(m.is_revealed(sx, sy))
+        for dx, dy in ((0, -1), (1, 0), (0, 1), (-1, 0)):
+            self.assertTrue(m.is_revealed(sx + dx, sy + dy))
+        # Two tiles away is still hidden, and so are the stairs.
+        self.assertFalse(m.is_revealed(sx + 2, sy))
+        self.assertFalse(m.is_revealed(*m.stairs))
+
+    def test_stepping_reveals_tiles(self):
+        # Stepping onto a tile reveals it (and its neighbours);
+        # bumping into a wall reveals nothing.
+        game = Game(rng=random.Random(1))
+        game.state = "explore"
+        self.assertEqual(game.floor_map.visited, {(1, 1)})  # start tile
+        moved = game.player.move_forward(game.floor_map)  # East to (2,1)
+        self.assertTrue(moved)
+        game._after_step(moved)
+        self.assertIn((2, 1), game.floor_map.visited)
+        self.assertTrue(game.floor_map.is_revealed(3, 1))   # neighbour
+        self.assertFalse(game.floor_map.is_revealed(4, 1))  # two away
+        game.state = "explore"  # _after_step may have rolled a battle
+        game.battle = None
+        before = set(game.floor_map.visited)
+        game.player.turn_left()  # face North; (2,0) is a wall
+        moved = game.player.move_forward(game.floor_map)
+        self.assertFalse(moved)
+        game._after_step(moved)
+        self.assertEqual(game.floor_map.visited, before)
+
+    def test_automap_renders_with_fog(self):
+        # Drawing the automap with only a sliver of the floor visited
+        # must not crash on any floor, Floor 3 included.
+        from src.player import Player
+        from src.ui import draw_automap
+        surf = pygame.Surface((960, 540))
+        for i in range(3):
+            m = FloorMap.builtin(i)
+            m.mark_visited(*m.start)
+            player = Player()
+            player.set_start(m)
+            draw_automap(surf, m, player)
+
+    def test_save_load_preserves_visited_tiles(self):
+        # Fog-of-war state is saved per floor, like opened chests;
+        # an old save without the key still loads (blank map except
+        # the tile the player is standing on).
+        import src.save as save_mod
+        with tempfile.TemporaryDirectory() as tmp:
+            old_path = save_mod.SAVE_PATH
+            save_mod.SAVE_PATH = os.path.join(tmp, "save.json")
+            try:
+                game = Game(rng=random.Random(1))
+                game.state = "explore"
+                game._after_step(game.player.move_forward(game.floor_map))
+                game.state = "explore"
+                game.battle = None
+                game.descend()  # Floor 2 keeps its own visited set
+                game._after_step(game.player.move_forward(game.floor_map))
+                game.state = "explore"
+                game.battle = None
+                game.handle_key(pygame.K_F5)
+
+                game2 = Game(rng=random.Random(1))
+                game2.state = "explore"
+                game2.handle_key(pygame.K_F9)
+                self.assertEqual(game2.floor_index, 1)
+                self.assertIn((2, 1), game2.floor_map.visited)
+                self.assertIn((2, 1), game2._visited_by_floor[0])
+                self.assertIn((1, 1), game2._visited_by_floor[0])
+
+                # Old save: strip the visited_tiles key and reload.
+                with open(save_mod.SAVE_PATH, encoding="utf-8") as f:
+                    data = json.load(f)
+                del data["visited_tiles"]
+                with open(save_mod.SAVE_PATH, "w", encoding="utf-8") as f:
+                    json.dump(data, f)
+                game3 = Game(rng=random.Random(1))
+                game3.state = "explore"
+                game3.handle_key(pygame.K_F9)
+                self.assertEqual(game3.floor_map.visited, {game3.player.pos})
+            finally:
+                save_mod.SAVE_PATH = old_path
+
     def test_turn_transition_is_smooth(self):
         # Turning must not cut instantly: the logical facing changes
         # at once, but view_angle sweeps to it over ~0.22s.

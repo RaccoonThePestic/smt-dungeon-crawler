@@ -317,6 +317,10 @@ def draw_automap(surface, floor_map, player, x=560, y=8, cell=14):
     draw_text(surface, "AUTOMAP  (M to close)", x + 8, y + 4, CYAN, 16)
     for ty in range(floor_map.h):
         for tx in range(floor_map.w):
+            # Fog of war: only tiles the player has stepped on (or
+            # next to) are drawn; the rest stay blank panel.
+            if not floor_map.is_revealed(tx, ty):
+                continue
             tile = floor_map.tile_at(tx, ty)
             if tile == "#":
                 color = (70, 60, 110)
@@ -773,6 +777,8 @@ class FloorMap:
         self.name = name or f"Floor {floor_index + 1}"
         self.chests = list(chests or [])
         self.opened_chests = set()
+        # Tiles the player has stepped on (fog of war for the automap).
+        self.visited = set()
         self.start = self._find("S") or (1, 1)
         self.stairs = self._find("D")
         self.boss_pos = self._find("B")
@@ -806,6 +812,19 @@ class FloorMap:
             if c["x"] == x and c["y"] == y and i not in self.opened_chests:
                 return i, c
         return None, None
+
+    def mark_visited(self, x, y):
+        """Record that the player stepped on tile (x, y)."""
+        self.visited.add((x, y))
+
+    def is_revealed(self, x, y):
+        """Fog of war: a tile shows on the automap if the player has
+        stepped on it or on any of its four orthogonal neighbours, so
+        corridor walls appear as you walk past them."""
+        if (x, y) in self.visited:
+            return True
+        return any((x + dx, y + dy) in self.visited
+                   for dx, dy in ((0, -1), (1, 0), (0, 1), (-1, 0)))
 
     @classmethod
     def builtin(cls, floor_index):
@@ -2242,7 +2261,7 @@ import os
 
 
 
-def save_game(party, floor_index, player, path=None, opened_chests=None):
+def save_game(party, floor_index, player, path=None, opened_chests=None, visited_tiles=None):
     path = path or SAVE_PATH
     data = {"floor": floor_index, "player": {"x": player.x, "y": player.y, "direction": player.direction},
             "party": party.to_dict()}
@@ -2251,6 +2270,11 @@ def save_game(party, floor_index, player, path=None, opened_chests=None):
     # Older saves have no such key; loaders treat that as "none open".
     if opened_chests is not None:
         data["opened_chests"] = {str(k): sorted(v) for k, v in opened_chests.items()}
+    # Tiles stepped on, per floor index (automap fog of war). Older
+    # saves have no such key; loaders treat that as "nothing visited".
+    if visited_tiles is not None:
+        data["visited_tiles"] = {str(k): sorted([list(t) for t in v])
+                                 for k, v in visited_tiles.items()}
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
     return path
@@ -2353,9 +2377,13 @@ class Game:
         # Opened chest indices per floor, kept across floor changes and
         # save/load so a chest can never be looted twice.
         self._opened_by_floor = {}
+        # Stepped-on tiles per floor (automap fog of war), kept the
+        # same way so each floor remembers where you have walked.
+        self._visited_by_floor = {}
         self.floor_map = self._load_floor(0)
         self.player = Player()
         self.player.set_start(self.floor_map)
+        self.floor_map.mark_visited(*self.player.pos)
         self.state = "title"  # title, explore, battle, fusion, win, gameover
         self.show_map = False
         self.log_lines = ["You enter the dungeon. Find the stairs down..."]
@@ -2385,18 +2413,24 @@ class Game:
         if floor_map is None:
             floor_map = FloorMap.builtin(idx)
         floor_map.opened_chests = set(self._opened_by_floor.get(idx, ()))
+        floor_map.visited = {tuple(t) for t in self._visited_by_floor.get(idx, ())}
         return floor_map
 
     def _stash_opened(self):
         self._opened_by_floor[self.floor_index] = set(self.floor_map.opened_chests)
 
+    def _stash_visited(self):
+        self._visited_by_floor[self.floor_index] = set(self.floor_map.visited)
+
     def descend(self):
         self._stash_opened()
+        self._stash_visited()
         self.floor_index += 1
         if self.floor_index > 2:
             self.floor_index = 2
         self.floor_map = self._load_floor(self.floor_index)
         self.player.set_start(self.floor_map)
+        self.floor_map.mark_visited(*self.player.pos)
         self.log_lines.append(f"You descend to Floor {self.floor_index + 1}. It feels stronger here...")
 
     # -- encounters / tiles ----------------------------------------------
@@ -2404,6 +2438,7 @@ class Game:
         if not moved or self.state != "explore":
             return
         x, y = self.player.pos
+        self.floor_map.mark_visited(x, y)
         idx, chest = self.floor_map.chest_at(x, y)
         if chest is not None:
             self.floor_map.opened_chests.add(idx)
@@ -2507,8 +2542,10 @@ class Game:
             return
         elif key == pygame.K_F5:
             self._stash_opened()
+            self._stash_visited()
             save_game(self.party, self.floor_index, self.player,
-                      opened_chests=self._opened_by_floor)
+                      opened_chests=self._opened_by_floor,
+                      visited_tiles=self._visited_by_floor)
             self.log_lines.append("Game saved.")
             return
         elif key == pygame.K_F9:
@@ -2518,10 +2555,16 @@ class Game:
                 # Older saves have no opened_chests key: treat as none open.
                 self._opened_by_floor = {
                     int(k): set(v) for k, v in data.get("opened_chests", {}).items()}
+                # Older saves have no visited_tiles key either: the
+                # automap then starts blank except the loaded tile.
+                self._visited_by_floor = {
+                    int(k): {tuple(t) for t in v}
+                    for k, v in data.get("visited_tiles", {}).items()}
                 self.floor_map = self._load_floor(self.floor_index)
                 self.player.x, self.player.y = data["player"]["x"], data["player"]["y"]
                 self.player.direction = data["player"]["direction"]
                 self.player.sync_view()
+                self.floor_map.mark_visited(*self.player.pos)
                 self.party = Party.from_dict(data["party"], demon_data=self.demon_defs)
                 self.log_lines.append("Game loaded.")
             return

@@ -83,6 +83,8 @@ class FloorMap:
         self.name = name or f"Floor {floor_index + 1}"
         self.chests = list(chests or [])
         self.opened_chests = set()
+        # Tiles the player has stepped on (fog of war for the automap).
+        self.visited = set()
         self.start = self._find("S") or (1, 1)
         self.stairs = self._find("D")
         self.boss_pos = self._find("B")
@@ -116,6 +118,19 @@ class FloorMap:
             if c["x"] == x and c["y"] == y and i not in self.opened_chests:
                 return i, c
         return None, None
+
+    def mark_visited(self, x, y):
+        """Record that the player stepped on tile (x, y)."""
+        self.visited.add((x, y))
+
+    def is_revealed(self, x, y):
+        """Fog of war: a tile shows on the automap if the player has
+        stepped on it or on any of its four orthogonal neighbours, so
+        corridor walls appear as you walk past them."""
+        if (x, y) in self.visited:
+            return True
+        return any((x + dx, y + dy) in self.visited
+                   for dx, dy in ((0, -1), (1, 0), (0, 1), (-1, 0)))
 
     @classmethod
     def builtin(cls, floor_index):
