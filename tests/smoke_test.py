@@ -1300,6 +1300,152 @@ class SmokeTest(unittest.TestCase):
             finally:
                 save_mod.SAVE_PATH = old_path
 
+    def _no_encounter_rng(self):
+        # rng stub whose random() never triggers an encounter, so
+        # step-driven floor changes can be tested deterministically.
+        class NoEnc:
+            def random(self):
+                return 0.99
+
+            def choice(self, seq):
+                return seq[0]
+
+            def randrange(self, n):
+                return 0
+        return NoEnc()
+
+    def test_ascend_stairs_round_trip(self):
+        # 'S' on floors 2-3 is stairs up: stepping on it returns to
+        # the previous floor, arriving on its 'D' tile — and arriving
+        # on a stairs tile must not immediately re-fire it. Stepping
+        # off and back on triggers normally.
+        game = Game(rng=self._no_encounter_rng())
+        game.state = "explore"
+        game.descend()
+        self.assertEqual(game.floor_index, 1)
+        self.assertEqual(game.player.pos, game.floor_map.start)
+        # Spurious step processing while standing on the arrival
+        # tile must not bounce straight back up.
+        game._after_step(True)
+        self.assertEqual(game.floor_index, 1)
+        # Step off 'S' and back on: ascend to Floor 1's 'D' tile.
+        game._after_step(game.player.move_forward(game.floor_map))
+        game._after_step(game.player.move_back(game.floor_map))
+        self.assertEqual(game.floor_index, 0)
+        self.assertEqual(game.player.pos, game.floor_map.stairs)
+        self.assertEqual(game.state, "explore")
+        # Standing on 'D' after ascending: no instant re-descend.
+        game._after_step(True)
+        self.assertEqual(game.floor_index, 0)
+        # Off and back on 'D': descends again, as before.
+        game._after_step(game.player.move_forward(game.floor_map))
+        game._after_step(game.player.move_back(game.floor_map))
+        self.assertEqual(game.floor_index, 1)
+        self.assertEqual(game.player.pos, game.floor_map.start)
+
+    def test_floor1_start_tile_does_nothing(self):
+        # Floor 1's 'S' is the dungeon entrance, not stairs up.
+        game = Game(rng=self._no_encounter_rng())
+        game.state = "explore"
+        game.player.x, game.player.y = 2, 1
+        game.player.sync_view()
+        game._after_step(True)
+        game._after_step(game.player.move_back(game.floor_map))
+        self.assertEqual(game.player.pos, (1, 1))
+        self.assertEqual(game.floor_index, 0)
+        self.assertEqual(game.state, "explore")
+
+    def test_floor_state_survives_up_and_down(self):
+        # Visited tiles and opened chests are per-floor: an up-and-
+        # down round trip must not lose either.
+        game = Game(rng=self._no_encounter_rng())
+        game.state = "explore"
+        # Floor 1: walk a tile and open the (8, 2) chest.
+        game._after_step(game.player.move_forward(game.floor_map))
+        game.player.x, game.player.y = 8, 2
+        game.player.sync_view()
+        game._after_step(True)
+        self.assertIn(0, game.floor_map.opened_chests)
+        f1_visited = set(game.floor_map.visited)
+        # Down to Floor 2, walk there too, then back up and down.
+        game.descend()
+        game._after_step(game.player.move_forward(game.floor_map))
+        f2_visited = set(game.floor_map.visited)
+        game.ascend()
+        # Floor 1's visited set is restored (plus the 'D' arrival
+        # tile, which ascend marks as stepped on).
+        self.assertTrue(f1_visited <= game.floor_map.visited)
+        self.assertIn(game.floor_map.stairs, game.floor_map.visited)
+        self.assertIn(0, game.floor_map.opened_chests)
+        game.descend()
+        self.assertEqual(game.floor_map.visited, f2_visited)
+
+    def test_visible_markers_chest_and_occlusion(self):
+        # Billboard markers: an unopened chest in plain sight is
+        # reported with sane projection; a wall in between occludes
+        # it; an opened chest reports nothing.
+        from src.raycaster import visible_markers
+        game = Game(rng=random.Random(1))
+        game.state = "explore"
+        surf = pygame.Surface((960, 380))
+        # Floor 1 chest at (8, 2); stand at (6, 2) facing east.
+        game.player.x, game.player.y, game.player.direction = 6, 2, 1
+        game.player.sync_view()
+        game.raycaster.render(surf, game.floor_map, game.player)
+        markers = visible_markers(game.floor_map, game.player, 960, 380,
+                                  game.raycaster.zbuffer)
+        chests = [m for m in markers if m["kind"] == "chest"]
+        self.assertEqual(len(chests), 1)
+        self.assertEqual(chests[0]["tile"], (8, 2))
+        self.assertAlmostEqual(chests[0]["dist"], 2.0, places=1)
+        self.assertAlmostEqual(chests[0]["cx"], 480, delta=30)
+        self.assertGreater(chests[0]["w"], 10)
+        # From (4, 2) the wall at x=5 hides the same chest.
+        game.player.x = 4
+        game.player.sync_view()
+        game.raycaster.render(surf, game.floor_map, game.player)
+        markers = visible_markers(game.floor_map, game.player, 960, 380,
+                                  game.raycaster.zbuffer)
+        self.assertFalse([m for m in markers if m["kind"] == "chest"])
+        # Opened chest: no marker even in plain sight.
+        game.floor_map.opened_chests.add(0)
+        game.player.x = 6
+        game.player.sync_view()
+        game.raycaster.render(surf, game.floor_map, game.player)
+        markers = visible_markers(game.floor_map, game.player, 960, 380,
+                                  game.raycaster.zbuffer)
+        self.assertFalse([m for m in markers if m["kind"] == "chest"])
+        # Stairs down marker: stand at (9, 10) facing south to 'D'.
+        game.player.x, game.player.y, game.player.direction = 9, 10, 2
+        game.player.sync_view()
+        game.raycaster.render(surf, game.floor_map, game.player)
+        markers = visible_markers(game.floor_map, game.player, 960, 380,
+                                  game.raycaster.zbuffer)
+        downs = [m for m in markers if m["kind"] == "stairs_down"]
+        self.assertEqual(len(downs), 1)
+        self.assertEqual(downs[0]["tile"], game.floor_map.stairs)
+
+    def test_markers_render_headless(self):
+        # Full frames with markers in view — including mid-turn, so
+        # the billboards track the sweeping camera — render cleanly.
+        game = Game(rng=random.Random(1))
+        game.state = "explore"
+        surf = pygame.Surface((960, 540))
+        game.player.x, game.player.y, game.player.direction = 6, 2, 1
+        game.player.sync_view()
+        game.render(surf)
+        game.player.turn_right()
+        game.update(0.05)  # mid-turn: view_angle between facings
+        game.render(surf)
+        # Stairs up marker exists on Floor 2 (its 'S'), not Floor 1.
+        from src.raycaster import marker_tiles
+        kinds_f1 = {k for k, _, _ in marker_tiles(game.floor_map)}
+        self.assertNotIn("stairs_up", kinds_f1)
+        game.descend()
+        kinds_f2 = {k for k, _, _ in marker_tiles(game.floor_map)}
+        self.assertIn("stairs_up", kinds_f2)
+        game.render(surf)
+
     def test_turn_transition_is_smooth(self):
         # Turning must not cut instantly: the logical facing changes
         # at once, but view_angle sweeps to it over ~0.22s.

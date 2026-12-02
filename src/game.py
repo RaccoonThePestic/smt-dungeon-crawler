@@ -22,7 +22,7 @@ from .demon import Demon, FUSION_TABLE, SKILLS, merged_demon_defs
 from .map import FloorMap
 from .party import ITEMS, Party
 from .player import Player
-from .raycaster import Raycaster
+from .raycaster import Raycaster, visible_markers
 from .ui import (draw_automap, draw_command_row, draw_enemy_info, draw_log,
                  draw_menu, draw_panel, draw_party_grid, draw_status,
                  draw_text, party_grid_slot_rect,
@@ -86,6 +86,61 @@ def target_marker_points(cx, sprite_top_y, sprite_w=None):
             (left - 16, MARKER_SIDE_Y + 9)]
 
 
+def _shade(color, factor):
+    return tuple(max(0, min(255, int(c * factor))) for c in color)
+
+
+def _draw_chest_marker(surf, w, h, shade):
+    """Procedural chest billboard: brown box, lid line, gold band."""
+    body = _shade((122, 74, 32), shade)
+    lid = _shade((156, 98, 44), shade)
+    gold = _shade((224, 182, 64), shade)
+    dark = _shade((52, 32, 14), shade)
+    pygame.draw.rect(surf, body, (0, int(h * 0.34), w, h - int(h * 0.34)))
+    pygame.draw.rect(surf, lid, (0, int(h * 0.16), w, int(h * 0.20)))
+    pygame.draw.rect(surf, dark, (0, int(h * 0.34), w, max(1, h // 16)))
+    band_w = max(2, w // 8)
+    pygame.draw.rect(surf, gold, ((w - band_w) // 2, int(h * 0.16), band_w, h - int(h * 0.16)))
+    clasp = max(2, w // 6)
+    pygame.draw.rect(surf, gold, ((w - clasp) // 2, int(h * 0.36), clasp, max(2, h // 7)))
+    pygame.draw.rect(surf, dark, (0, int(h * 0.16), w, h - int(h * 0.16)), 1)
+
+
+def _draw_stairs_marker(surf, w, h, shade, up):
+    """Procedural stairs billboard: stacked step bars + a chevron.
+
+    Down stairs are a dark opening with steps sinking away; up stairs
+    are paler stone steps climbing, so the two read differently at a
+    glance even before the chevron resolves."""
+    if up:
+        base = _shade((150, 160, 190), shade)
+        edge = _shade((210, 220, 245), shade)
+        dark = _shade((40, 44, 66), shade)
+    else:
+        base = _shade((46, 38, 60), shade)
+        edge = _shade((120, 105, 150), shade)
+        dark = _shade((14, 10, 22), shade)
+    pygame.draw.rect(surf, dark, (0, 0, w, h))
+    steps = 4
+    for i in range(steps):
+        # Down: steps shrink and sink; up: steps grow toward viewer.
+        frac = i / steps
+        sw = int(w * (0.45 + 0.5 * (frac if up else 1 - frac)))
+        sy = int(h * (0.12 + 0.2 * i))
+        sh = max(2, int(h * 0.16))
+        pygame.draw.rect(surf, base, ((w - sw) // 2, sy, sw, sh))
+        pygame.draw.rect(surf, edge, ((w - sw) // 2, sy, sw, max(1, sh // 3)))
+    # Chevron pointing the way the stairs go.
+    cx, cy = w // 2, int(h * 0.5)
+    s = max(3, w // 5)
+    if up:
+        pts = [(cx - s, cy + s // 2), (cx, cy - s // 2), (cx + s, cy + s // 2)]
+    else:
+        pts = [(cx - s, cy - s // 2), (cx, cy + s // 2), (cx + s, cy - s // 2)]
+    pygame.draw.lines(surf, edge, False, pts, max(2, w // 12))
+    pygame.draw.rect(surf, edge, (0, 0, w, h), 1)
+
+
 class Game:
     def __init__(self, assets=None, rng=None):
         self.assets = assets or AssetManager().load_all()
@@ -101,6 +156,10 @@ class Game:
         # Stepped-on tiles per floor (automap fog of war), kept the
         # same way so each floor remembers where you have walked.
         self._visited_by_floor = {}
+        # Tile the player arrived on via a floor change (floor, x, y):
+        # standing there must not re-fire the stairs trigger. Cleared
+        # as soon as the player steps onto any other tile.
+        self._stairs_guard = None
         self.floor_map = self._load_floor(0)
         self.player = Player()
         self.player.set_start(self.floor_map)
@@ -152,7 +211,25 @@ class Game:
         self.floor_map = self._load_floor(self.floor_index)
         self.player.set_start(self.floor_map)
         self.floor_map.mark_visited(*self.player.pos)
+        self._stairs_guard = (self.floor_index, *self.player.pos)
         self.log_lines.append(f"You descend to Floor {self.floor_index + 1}. It feels stronger here...")
+
+    def ascend(self):
+        """Climb back up: previous floor, arriving on its 'D' tile."""
+        if self.floor_index <= 0:
+            return
+        self._stash_opened()
+        self._stash_visited()
+        self.floor_index -= 1
+        self.floor_map = self._load_floor(self.floor_index)
+        if self.floor_map.stairs:
+            self.player.x, self.player.y = self.floor_map.stairs
+        else:
+            self.player.set_start(self.floor_map)
+        self.player.sync_view()
+        self.floor_map.mark_visited(*self.player.pos)
+        self._stairs_guard = (self.floor_index, *self.player.pos)
+        self.log_lines.append(f"You climb back up to Floor {self.floor_index + 1}.")
 
     # -- encounters / tiles ----------------------------------------------
     def _after_step(self, moved):
@@ -167,9 +244,19 @@ class Game:
             self.log_lines.append(f"Chest! Found {chest['item']}.")
             self.audio.play_sfx("chest")
         tile = self.floor_map.tile_at(x, y)
-        if tile == "D":
-            self.descend()
-            return
+        # Stairs fire on an actual step onto the tile — not when the
+        # player was just placed on one by a floor change (arriving
+        # on 'S' after descending, or on 'D' after ascending). The
+        # guard clears once any other tile is stepped on.
+        on_guard = self._stairs_guard == (self.floor_index, x, y)
+        if not on_guard:
+            self._stairs_guard = None
+            if tile == "D":
+                self.descend()
+                return
+            if tile == "S" and self.floor_index > 0:
+                self.ascend()
+                return
         if tile == "B":
             self.start_boss_battle()
             return
@@ -722,6 +809,40 @@ class Game:
                 self._draw_burst(surface, f, p)
 
     # -- rendering --------------------------------------------------------
+    def _draw_markers(self, surface):
+        """Draw chest/stairs billboards over the raycast view.
+
+        `surface` is the view subsurface the raycaster just drew, so
+        its z-buffer still describes this exact frame. Each marker is
+        rendered to a small temp surface, then blitted in 2px strips,
+        skipping strips where a wall is closer than the marker — so a
+        marker half-hidden behind a corner is clipped by the wall,
+        never drawn over it."""
+        vw, vh = surface.get_size()
+        markers = visible_markers(self.floor_map, self.player, vw, vh,
+                                  self.raycaster.zbuffer)
+        zbuf = self.raycaster.zbuffer
+        for m in markers:  # far to near
+            w, h = m["w"], m["h"]
+            shade = max(0.25, min(1.0, 1.4 / (m["dist"] + 0.4)))
+            tmp = pygame.Surface((w, h), pygame.SRCALPHA)
+            if m["kind"] == "chest":
+                _draw_chest_marker(tmp, w, h, shade)
+            else:
+                _draw_stairs_marker(tmp, w, h, shade, up=m["kind"] == "stairs_up")
+            x0 = int(m["cx"] - w / 2)
+            y0 = m["bottom"] - h
+            for sx in range(0, w, 2):
+                screen_x = x0 + sx
+                if screen_x < 0 or screen_x >= vw:
+                    continue
+                col = min(len(zbuf) - 1, screen_x // 2) if zbuf else None
+                if col is not None and zbuf[col] < m["dist"] - 0.2:
+                    continue  # wall in front of this strip
+                strip_w = min(2, w - sx)
+                surface.blit(tmp, (screen_x, y0),
+                             pygame.Rect(sx, 0, strip_w, h))
+
     def render(self, surface):
         surface.fill((0, 0, 0))
         if self.state == "title":
@@ -752,6 +873,7 @@ class Game:
         view = pygame.Rect(0, 0, SCREEN_W, 380)
         sub = surface.subsurface(view)
         self.raycaster.render(sub, self.floor_map, self.player)
+        self._draw_markers(sub)
         draw_status(surface, self.party, self.player, self.floor_index, x=8, y=388, w=560)
         # Log in the bottom-right panel.
         draw_panel(surface, pygame.Rect(580, 388, 372, 130))
@@ -771,6 +893,7 @@ class Game:
         view = pygame.Rect(0, 0, SCREEN_W, 380)
         sub = surface.subsurface(view)
         self.raycaster.render(sub, self.floor_map, self.player)
+        self._draw_markers(sub)
         b = self.battle
         if b:
             living = [e for e in b.enemies if e.is_alive()]

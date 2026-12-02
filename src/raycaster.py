@@ -15,10 +15,97 @@ import math
 
 FOV = math.pi / 3  # 60 degrees
 
+# Billboard markers for special tiles (chests / stairs) drawn over the
+# raycast view. A marker is a floor-standing billboard centred on its
+# tile: its size scales with the wall height at its perpendicular
+# distance (like a wall slice), and it is occluded per screen column
+# by the z-buffer recorded during render().
+MARKER_RANGE = 10.0  # tiles; markers farther away are not drawn
+# kind -> (width, height) as fractions of the wall height at that range
+MARKER_SIZES = {
+    "chest": (0.55, 0.38),
+    "stairs_down": (0.70, 0.80),
+    "stairs_up": (0.70, 0.80),
+}
+
+
+def marker_tiles(floor_map):
+    """Special tiles that get a billboard marker: (kind, x, y) list.
+
+    Unopened chests, the stairs down ('D'), and — on floors 2+ only —
+    the start tile ('S'), which is the stairs back up. Floor 1's 'S'
+    is the dungeon entrance and gets no marker. Opened chests draw
+    nothing."""
+    tiles = []
+    for i, c in enumerate(floor_map.chests):
+        if i not in floor_map.opened_chests:
+            tiles.append(("chest", c["x"], c["y"]))
+    if floor_map.stairs:
+        tiles.append(("stairs_down", floor_map.stairs[0], floor_map.stairs[1]))
+    if floor_map.floor_index > 0:
+        tiles.append(("stairs_up", floor_map.start[0], floor_map.start[1]))
+    return tiles
+
+
+def _angle_delta(a, b):
+    """Signed smallest angle from b to a, in (-pi, pi]."""
+    return (a - b + math.pi) % (2 * math.pi) - math.pi
+
+
+def visible_markers(floor_map, player, view_w, view_h, zbuffer=None):
+    """Project the floor's special tiles into the current view.
+
+    Returns a list of dicts {kind, tile, dist, cx, w, h, bottom}
+    sorted far-to-near (draw order), where dist is the perpendicular
+    distance (same measure as wall slices), cx the screen centre x,
+    w/h the billboard size in pixels and bottom the y of its base
+    (the floor line at that distance). Tiles outside the FOV, beyond
+    MARKER_RANGE, fully off-screen, or hidden behind a wall at their
+    centre column (per zbuffer, a list of per-column perpendicular
+    wall distances indexed by screen_x // 2) are omitted. Uses the
+    player's *view* position/angle, so markers track the camera
+    smoothly during turn/step transitions."""
+    base_angle = getattr(player, "view_angle",
+                         {0: -math.pi / 2, 1: 0.0, 2: math.pi / 2, 3: math.pi}[player.direction])
+    px = getattr(player, "view_x", player.x + 0.5)
+    py = getattr(player, "view_y", player.y + 0.5)
+    out = []
+    for kind, tx, ty in marker_tiles(floor_map):
+        dx, dy = tx + 0.5 - px, ty + 0.5 - py
+        dist = math.hypot(dx, dy)
+        if dist > MARKER_RANGE or dist < 0.1:
+            continue
+        rel = _angle_delta(math.atan2(dy, dx), base_angle)
+        perp = dist * math.cos(rel)
+        if perp <= 0.05:
+            continue
+        # Same screen mapping as render(): camera_x -1..1 across the
+        # screen corresponds to -FOV/2..+FOV/2 from the view angle.
+        cx = (rel / (FOV / 2) + 1) / 2 * view_w
+        line_h = view_h / perp
+        wf, hf = MARKER_SIZES[kind]
+        w = max(2, int(line_h * wf))
+        h = max(2, int(line_h * hf))
+        if cx + w / 2 < 0 or cx - w / 2 > view_w:
+            continue
+        if zbuffer:
+            col = min(len(zbuffer) - 1, max(0, int(cx) // 2))
+            if zbuffer[col] < perp - 0.2:
+                continue  # a wall stands between viewer and marker
+        out.append({"kind": kind, "tile": (tx, ty), "dist": perp,
+                    "cx": cx, "w": w, "h": h,
+                    "bottom": view_h // 2 + int(line_h) // 2})
+    out.sort(key=lambda m: -m["dist"])
+    return out
+
 
 class Raycaster:
     def __init__(self, assets=None):
         self.assets = assets
+        # Per-column perpendicular wall distances from the last
+        # render(), indexed by screen_x // 2 (render casts one ray
+        # per 2 pixels). Used to occlude billboard markers.
+        self.zbuffer = []
 
     def cast(self, floor_map, px, py, angle):
         """DDA: return (perpendicular distance, side, map_x, map_y).
@@ -75,11 +162,13 @@ class Raycaster:
         # One ray per 2 screen pixels is fast enough and looks smooth.
         step = 2
         tex = self.assets.wall_texture() if self.assets else None
+        self.zbuffer = []
         for screen_x in range(0, w, step):
             # -FOV/2 .. +FOV/2 across the screen
             camera_x = 2 * screen_x / w - 1
             angle = base_angle + camera_x * (FOV / 2)
             dist, side, _, _ = self.cast(floor_map, px, py, angle)
+            self.zbuffer.append(dist)
             # Correct fisheye: dist is already perpendicular, so no
             # extra cos() factor is needed here.
             line_h = int(h / dist)
