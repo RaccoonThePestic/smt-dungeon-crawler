@@ -58,8 +58,9 @@ Tested with Python 3.12 and pygame 2.6.1.
 **Goal:** descend through 3 floors (stairs `D`), open chests, recruit demons,
 and defeat the **Minotaur** boss on Floor 3 (`B` on the map). Hurt? Floor 1
 has a **healing spring** (`H`, near the entrance): step on it to fully restore
-the whole party's HP and MP — reviving fallen demons — for 50 Macca at Hero
-level 1, +20 Macca per level after that.
+the whole party's HP and MP for 50 Macca at Hero level 1, +20 Macca per
+level after that. (A demon that falls in battle is gone for good — the
+spring only heals the living.)
 
 **Battle — turn order:** Hero first, then each recruited demon in party
 order, then the enemies. You control every actor, like the main character.

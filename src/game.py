@@ -698,9 +698,10 @@ class Game:
     def _handle_heal_key(self, key):
         """Healing spring: Up/Down picks Heal/Leave, Enter confirms,
         Esc leaves. Healing pays heal_cost(Hero level) and fully
-        restores the Hero and every recruited demon — including
-        demons at 0 HP, who come back. Nothing is charged when the
-        party is already full or the player can't afford it."""
+        restores the Hero and every recruited demon. Nothing is
+        charged when the party is already full or the player can't
+        afford it. (Demons that fall in battle are gone for good —
+        the spring only heals the living.)"""
         if key == pygame.K_ESCAPE:
             self.state = "explore"
             return
@@ -731,8 +732,8 @@ class Game:
             self.state = "explore"
 
     def _party_fully_rested(self):
-        """True when the Hero and every recruited demon (dead ones
-        count as not rested) are at full HP and MP."""
+        """True when the Hero and every recruited demon are at full
+        HP and MP."""
         if self.party.hp < self.party.max_hp or self.party.mp < self.party.max_mp:
             return False
         return all(d.hp >= d.max_hp and d.mp >= d.max_mp
