@@ -10,6 +10,7 @@ ANALYZE opens an enemy scan panel (Up/Down switch enemy, Enter/Esc
 close); it costs no turn and no MP.
 """
 from __future__ import annotations
+import asyncio
 import logging
 import math
 import random
@@ -1225,7 +1226,7 @@ class Game:
             self.player.update(dt)
 
     # -- main loop ---------------------------------------------------------
-    def run(self):
+    async def run(self):
         pygame.init()
         self.screen = pygame.display.set_mode((SCREEN_W, SCREEN_H))
         pygame.display.set_caption("SMT-style Dungeon Crawler")
@@ -1244,4 +1245,8 @@ class Game:
             self.update(dt)
             self.render(self.screen)
             pygame.display.flip()
+            # Yield to the event loop once per frame. On desktop this is
+            # a no-op; in the browser (pygbag/WebAssembly) it hands
+            # control back so the page stays responsive.
+            await asyncio.sleep(0)
         pygame.quit()

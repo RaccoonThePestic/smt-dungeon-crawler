@@ -4,6 +4,7 @@
 Install first:  pip install -r requirements.txt
 (On Debian/Ubuntu you may need a venv: python -m venv .venv && .venv/bin/pip install -r requirements.txt)
 """
+import asyncio
 import logging
 import os
 import sys
@@ -15,7 +16,7 @@ from src.assets import AssetManager  # noqa: E402
 from src.game import Game  # noqa: E402
 
 
-def main():
+async def main():
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     assets = AssetManager().load_all()
     if assets.warnings:
@@ -23,8 +24,8 @@ def main():
             logging.warning(w)
     print("Loaded assets:", assets.list_inventory())
     game = Game(assets=assets)
-    game.run()
+    await game.run()
 
 
 if __name__ == "__main__":
-    main()
+    asyncio.run(main())

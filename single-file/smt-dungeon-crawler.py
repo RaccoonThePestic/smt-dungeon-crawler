@@ -35,12 +35,21 @@ Controls (battle): Up/Down choose, Enter confirm, Esc back.
 R restarts after win / game over.
 """
 
+# /// script
+# dependencies = ["!PIL", "!pillow"]
+# ///
+# (pygbag: never install Pillow for the browser build. The game only
+# uses PIL in the desktop sprite-import CLI, which the browser never
+# runs — and installing Pillow's WebAssembly wheel breaks SDL video
+# initialisation there. Desktop runs ignore this block entirely.)
+
 # =====================================================================
 # SECTION 0 — imports, paths, embedded data
 # =====================================================================
 from __future__ import annotations
 
 import argparse
+import asyncio
 import copy
 import io
 import json
@@ -53,7 +62,6 @@ import shutil
 import struct
 import sys
 import tempfile
-import wave
 
 import pygame
 
@@ -97,14 +105,19 @@ def _audio_add(buf, start, freq, dur, vol, harmonics=((1, 1.0), (2, 0.35), (3, 0
 def _audio_wav_bytes(buf):
     peak = max((abs(x) for x in buf), default=0.0) or 1.0
     scale = 0.85 / peak
-    bio = io.BytesIO()
-    with wave.open(bio, "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(_AUDIO_SR)
-        w.writeframes(b"".join(struct.pack("<h", int(max(-1.0, min(1.0, x * scale)) * 32767)) for x in buf))
-    bio.seek(0)
-    return bio
+    pcm = b"".join(struct.pack("<h", int(max(-1.0, min(1.0, x * scale)) * 32767)) for x in buf)
+    # Minimal RIFF/WAVE header (mono, 16-bit PCM), written by hand so
+    # the game does not need the stdlib `wave` module: it is missing
+    # from pygbag's WebAssembly Python build (the browser version
+    # would otherwise try to install an unrelated PyPI package of the
+    # same name). Output is byte-identical to what `wave` wrote.
+    header = struct.pack(
+        "<4sI4s4sIHHIIHH4sI",
+        b"RIFF", 36 + len(pcm), b"WAVE",
+        b"fmt ", 16, 1, 1, _AUDIO_SR, _AUDIO_SR * 2, 2, 16,
+        b"data", len(pcm),
+    )
+    return io.BytesIO(header + pcm)
 
 
 def _synth_dungeon_theme():
@@ -3877,7 +3890,7 @@ class Game:
         if self.state == "explore":
             self.player.update(dt)
 
-    def run(self):
+    async def run(self):
         pygame.init()
         self.screen = pygame.display.set_mode((SCREEN_W, SCREEN_H))
         pygame.display.set_caption("SMT-style Dungeon Crawler")
@@ -3896,6 +3909,10 @@ class Game:
             self.update(dt)
             self.render(self.screen)
             pygame.display.flip()
+            # Yield to the event loop once per frame. On desktop this is
+            # a no-op; in the browser (pygbag/WebAssembly) it hands
+            # control back so the page stays responsive.
+            await asyncio.sleep(0)
         pygame.quit()
 
 
@@ -4183,7 +4200,7 @@ def _is_cli_invocation(argv):
 # SECTION 14 — entry point
 # =====================================================================
 
-def main():
+async def main():
     argv = sys.argv[1:]
     if _is_cli_invocation(argv):
         if "--check-assets" in argv or "--list-assets" in argv:
@@ -4198,8 +4215,8 @@ def main():
             logging.warning(w)
     print("Loaded assets:", assets.list_inventory())
     game = Game(assets=assets)
-    game.run()
+    await game.run()
 
 
 if __name__ == "__main__":
-    main()
+    asyncio.run(main())

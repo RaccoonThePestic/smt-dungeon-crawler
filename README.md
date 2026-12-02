@@ -9,6 +9,20 @@ demon negotiation, recruitment and fusion. A full run takes ~15–20 minutes.
 
 ## How to run
 
+**In your browser (no install):** the published site has a playable
+browser version at `play/` (e.g.
+`https://<your-username>.github.io/smt-dungeon-crawler/play/`). It's
+the single-file game compiled to WebAssembly with
+[pygbag](https://pygame-web.github.io/). First load fetches the
+Python runtime (about 10–20 MB, then cached); click the canvas and
+press Enter to start. A keyboard is required — there are no touch
+controls. Saves (F5/F9) live in the browser's storage, not a file.
+One known gap: the synthesised music doesn't play in the browser
+(the mixer can't load the in-memory track there) — the game runs
+silently; everything else works.
+
+**On your computer:**
+
 ```bash
 pip install -r requirements.txt
 python main.py
@@ -319,9 +333,12 @@ if the single-file build's embedded tables differ from `src/`.
 ## Publish it on GitHub Pages
 
 This repo is ready to become a website. GitHub Pages hosts static
-sites, so the site is a landing/download page for the game — Pages
-can't run Python, so visitors download the game and run it on their
-own computer (about a minute: `pip install pygame`, then run it).
+sites; the site is a landing/download page for the game, plus a
+playable browser version under `docs/play/` (the single-file game
+compiled to WebAssembly with pygbag — see "Rebuilding the browser
+version" below). Visitors can play right in the browser, or download
+the game and run it on their own computer (about a minute:
+`pip install pygame`, then run it).
 
 1. Create a **new empty repo** on GitHub (don't add a README or
    license there — this repo already has both).
@@ -342,11 +359,42 @@ own computer (about a minute: `pip install pygame`, then run it).
 4. Your site is live at
    `https://<your-username>.github.io/smt-dungeon-crawler/`.
 
-The site (`docs/index.html`) has screenshots, features, controls,
-and download buttons. The single-file game is served directly from
+The site (`docs/index.html`) has screenshots, features, controls, a
+"Play in your browser" button (serving `docs/play/`), and download
+buttons. The single-file game is served directly from
 `docs/downloads/smt-dungeon-crawler.py`, and the "view the code" /
 ".zip" buttons work out where the repo lives from the site's own URL,
 so there is nothing to edit when you publish it under your own name.
 
-Want the game itself playable in the browser? That needs a WebAssembly
-build (e.g. pygbag) — a separate step, not included here.
+### Rebuilding the browser version
+
+`docs/play/` is a **snapshot**: it does NOT update itself when the
+game code changes. After changing the single-file game, rebuild it
+with pygbag and commit the refreshed `docs/play/`:
+
+```bash
+pip install pygbag
+# Stage the single file as main.py (pygbag expects that name; the
+# staging folder's name becomes the .apk name, so keep it stable):
+mkdir -p /tmp/smt-dungeon-crawler
+cp single-file/smt-dungeon-crawler.py /tmp/smt-dungeon-crawler/main.py
+python -m pygbag --build --title "SMT-style Dungeon Crawler" \
+    --package smt-dungeon-crawler /tmp/smt-dungeon-crawler
+cp /tmp/smt-dungeon-crawler/build/web/index.html \
+   /tmp/smt-dungeon-crawler/build/web/favicon.png \
+   /tmp/smt-dungeon-crawler/build/web/smt-dungeon-crawler.apk \
+   /tmp/smt-dungeon-crawler/build/web/smt-dungeon-crawler.tar.gz \
+   docs/play/
+```
+
+The generated page loads the Python/pygame runtime from the pygbag
+CDN at load time, so `docs/play/` stays small (the game package is
+~50 KB). The game's main loop is async (`await asyncio.sleep(0)` once
+per frame in `Game.run()`), which is what pygbag needs; on desktop it
+behaves exactly as before. Two browser-compatibility details in the
+single file: it writes WAV headers by hand instead of using the
+stdlib `wave` module (missing from pygbag's Python build), and it
+carries a PEP 723 block (`# /// script` … `!PIL`) telling pygbag not
+to install Pillow — the browser never runs the sprite-import CLI,
+and Pillow's WebAssembly wheel breaks SDL video initialisation
+there. Keep both if you edit the file.

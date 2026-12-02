@@ -15,12 +15,15 @@
       Raycast corridors, turn-based battles, demon negotiation and fusion,
       three floors, and a Minotaur waiting at the bottom.</p>
     <div class="cta">
+      <a class="btn primary" href="play/">Play in your browser</a>
       <a class="btn primary" href="downloads/smt-dungeon-crawler.py" download>Download the game (single file)</a>
       <a class="btn" id="repo-link" href="#">View the code on GitHub</a>
       <a class="btn" id="zip-link" href="#">Download the full project (.zip)</a>
     </div>
-    <p class="note">GitHub Pages can&rsquo;t run Python, so the game runs on your computer,
-      not in the browser. Download it below &mdash; it takes about a minute to start playing.</p>
+    <p class="note">Play right in your browser &mdash; no download needed (the game is compiled
+      to WebAssembly; the first load fetches the Python runtime, about 10&ndash;20&nbsp;MB, then
+      it&rsquo;s cached). You&rsquo;ll need a keyboard. Or download the single file below and run
+      it on your computer &mdash; it takes about a minute to start playing.</p>
   </header>
 
   <main>
@@ -59,7 +62,18 @@
 
     <section>
       <h2>How to play</h2>
-      <h3>Option 1 &mdash; the single file (easiest)</h3>
+      <h3>Option 1 &mdash; in your browser (no download)</h3>
+      <ol class="steps">
+        <li>Open the <a href="play/">browser version</a> and wait for it to load
+          (first load fetches the Python runtime, about 10&ndash;20&nbsp;MB; after that it&rsquo;s cached).</li>
+        <li>Click the game canvas so it has keyboard focus.</li>
+        <li>Press Enter to start. A keyboard is required &mdash; there are no touch controls.</li>
+      </ol>
+      <p>The browser version is the single-file game compiled to WebAssembly with
+        <a href="https://pygame-web.github.io/">pygbag</a>. Saves (F5/F9) are kept in your
+        browser&rsquo;s storage instead of a file on disk.</p>
+
+      <h3>Option 2 &mdash; the single file</h3>
       <ol class="steps">
         <li>Download <a href="downloads/smt-dungeon-crawler.py" download>smt-dungeon-crawler.py</a>.</li>
         <li>Install pygame: <code>pip install pygame</code></li>
@@ -68,7 +82,7 @@
       <p>That one file is the whole game. Put your own assets in an <code>assets/</code> folder
         next to it and it will load them instead of the built-ins.</p>
 
-      <h3>Option 2 &mdash; the full project</h3>
+      <h3>Option 3 &mdash; the full project</h3>
       <ol class="steps">
         <li>Clone the repo (or download the <a id="zip-link-2" href="#">.zip</a>).</li>
         <li><code>pip install -r requirements.txt</code></li>
