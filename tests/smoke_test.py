@@ -30,7 +30,7 @@ from src.battle import Battle, roll_encounter  # noqa: E402
 from src.demon import Demon, merged_demon_defs  # noqa: E402
 from src.game import Game  # noqa: E402
 from src.map import BUILTIN_CHESTS, FloorMap  # noqa: E402
-from src.party import ITEMS, Party  # noqa: E402
+from src.party import ITEMS, POINTS_PER_LEVEL, STAT_POINT_GAINS, Party  # noqa: E402
 
 
 class SmokeTest(unittest.TestCase):
@@ -1769,7 +1769,15 @@ class SmokeTest(unittest.TestCase):
         # loaded back with level-1 attack/defense (12/6) while keeping
         # the levelled max HP/MP and skills.
         party = Party()
-        party.gain_exp(1000)  # level 5: attack 20, defense 10
+        party.gain_exp(1000)  # level 5, 20 stat points to spend
+        # Spend points to reproduce the old automatic totals
+        # (attack 20, defense 10), the rest on HP.
+        for _ in range(8):
+            party.spend_point("attack")
+        for _ in range(4):
+            party.spend_point("defense")
+        while party.spend_point("max_hp"):
+            pass
         self.assertEqual((party.level, party.attack, party.defense), (5, 20, 10))
         loaded = Party.from_dict(party.to_dict())
         self.assertEqual((loaded.level, loaded.attack, loaded.defense), (5, 20, 10))
@@ -1779,6 +1787,110 @@ class SmokeTest(unittest.TestCase):
         del old["attack"], old["defense"]
         loaded_old = Party.from_dict(old)
         self.assertEqual((loaded_old.attack, loaded_old.defense), (20, 10))
+
+    def test_level_up_awards_points_not_stats(self):
+        # Levelling awards stat points instead of raising stats
+        # automatically; skill unlocks stay automatic, and the full
+        # HP/MP restore on level-up is kept.
+        party = Party()
+        party.hp = 10
+        party.mp = 3
+        leveled = party.gain_exp(20)  # exactly the Lv2 threshold
+        self.assertTrue(leveled)
+        self.assertEqual(party.level, 2)
+        self.assertEqual(party.pending_points, POINTS_PER_LEVEL)
+        self.assertEqual((party.attack, party.defense), (12, 6))
+        self.assertEqual((party.max_hp, party.max_mp), (60, 25))
+        self.assertEqual((party.hp, party.mp), (60, 25))  # full restore
+        # Two more levels: Bufu unlocks at Lv3, points accumulate.
+        party.gain_exp(80 + 180)
+        self.assertEqual(party.level, 4)
+        self.assertEqual(party.pending_points, 3 * POINTS_PER_LEVEL)
+        self.assertIn("Bufu", party.skills)
+        self.assertEqual(party.new_skills, ["Bufu"])
+        # Zio at Lv5, Hama at Lv7 still unlock automatically.
+        party.gain_exp(320 + 500 + 720)
+        self.assertEqual(party.level, 7)
+        self.assertEqual(party.new_skills, ["Zio", "Hama"])
+        self.assertEqual((party.attack, party.defense, party.max_hp, party.max_mp),
+                         (12, 6, 60, 25))
+
+    def test_spend_point_applies_gains(self):
+        party = Party()
+        party.gain_exp(20)  # Lv2, POINTS_PER_LEVEL points
+        party.hp = 10
+        party.mp = 5
+        self.assertTrue(party.spend_point("attack"))
+        self.assertEqual(party.attack, 12 + STAT_POINT_GAINS["attack"])
+        self.assertTrue(party.spend_point("max_hp"))
+        self.assertEqual(party.max_hp, 60 + STAT_POINT_GAINS["max_hp"])
+        self.assertEqual(party.hp, 10 + STAT_POINT_GAINS["max_hp"])
+        self.assertTrue(party.spend_point("max_mp"))
+        self.assertEqual(party.mp, 5 + STAT_POINT_GAINS["max_mp"])
+        self.assertEqual(party.pending_points, POINTS_PER_LEVEL - 3)
+        # Invalid stat and empty pool both refuse.
+        self.assertFalse(party.spend_point("luck"))
+        while party.spend_point("defense"):
+            pass
+        self.assertEqual(party.pending_points, 0)
+        self.assertFalse(party.spend_point("attack"))
+
+    def test_levelup_screen_flow(self):
+        # Winning a battle that levels the Hero opens the allocation
+        # screen; Esc can't skip it; spending the last point returns
+        # to explore. F5 can't fire mid-allocation.
+        game = Game(rng=random.Random(1))
+        game.handle_key(pygame.K_RETURN)
+        game.party.exp = 19  # one Pixie kill away from Lv2
+        game.party.attack = 99  # one-shot the Pixie
+        game.start_battle(enemies=[Demon("Pixie")])
+        game.update(1.0)  # run out the encounter intro
+        game.battle_menu_idx = 0  # FIGHT
+        game.handle_key(pygame.K_RETURN)
+        self.assertEqual(game.battle.state, "win")
+        self.assertEqual(game.state, "levelup")
+        self.assertEqual(game.party.pending_points, POINTS_PER_LEVEL)
+        # Esc does not exit or lose points; F5 does not save/exit.
+        game.handle_key(pygame.K_ESCAPE)
+        self.assertEqual(game.state, "levelup")
+        self.assertEqual(game.party.pending_points, POINTS_PER_LEVEL)
+        game.handle_key(pygame.K_F5)
+        self.assertEqual(game.state, "levelup")
+        self.assertEqual(game.party.pending_points, POINTS_PER_LEVEL)
+        # Spend one point on Defense (Down, Enter), the rest on Attack.
+        game.handle_key(pygame.K_DOWN)
+        game.handle_key(pygame.K_RETURN)
+        self.assertEqual(game.party.defense, 6 + STAT_POINT_GAINS["defense"])
+        self.assertEqual(game.party.pending_points, POINTS_PER_LEVEL - 1)
+        game.handle_key(pygame.K_UP)
+        for _ in range(POINTS_PER_LEVEL - 1):
+            game.handle_key(pygame.K_RETURN)
+        self.assertEqual(game.party.pending_points, 0)
+        self.assertEqual(game.state, "explore")
+        self.assertEqual(game.party.attack,
+                         99 + (POINTS_PER_LEVEL - 1) * STAT_POINT_GAINS["attack"])
+
+    def test_levelup_screen_renders(self):
+        game = Game(rng=random.Random(1))
+        game.handle_key(pygame.K_RETURN)
+        game.party.gain_exp(1000)  # Lv5, Bufu + Zio learned
+        game.state = "levelup"
+        surface = pygame.Surface((960, 540))
+        game.render(surface)  # must not raise, incl. learned-skill lines
+
+    def test_save_load_preserves_pending_points(self):
+        # Unspent points persist (normally spent before explore
+        # resumes, but they must never be lost), and old saves
+        # without the key load with zero.
+        party = Party()
+        party.gain_exp(20)
+        party.spend_point("attack")
+        loaded = Party.from_dict(party.to_dict())
+        self.assertEqual(loaded.pending_points, POINTS_PER_LEVEL - 1)
+        self.assertEqual(loaded.attack, party.attack)
+        old = party.to_dict()
+        del old["pending_points"]
+        self.assertEqual(Party.from_dict(old).pending_points, 0)
 
     def test_fusion_honours_custom_demon_defs(self):
         # Regression: fuse() built the result from builtin defs only,

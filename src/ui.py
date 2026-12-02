@@ -2,6 +2,8 @@
 from __future__ import annotations
 import pygame
 
+from .party import STAT_POINT_GAINS, STAT_POINT_LABELS, STAT_POINT_ORDER
+
 WHITE = (235, 235, 245)
 CYAN = (120, 220, 255)
 GOLD = (255, 210, 90)
@@ -219,3 +221,31 @@ def draw_enemy_info(surface, info, x, y, w):
               x + 16, y + 97, WHITE, 18)
     draw_text(surface, "Up/Down switch enemy · ENTER/ESC close",
               x + 16, y + 114, DIM, 14)
+
+
+def draw_levelup(surface, party, selected, x, y, w):
+    """Level-up allocation panel: new level, points remaining, the
+    four stats with current values and per-point gains, and any
+    skills just learned. `selected` is an index into
+    STAT_POINT_ORDER. Height grows with learned-skill lines."""
+    learned = list(getattr(party, "new_skills", []))
+    height = 222 + 22 * len(learned)
+    draw_panel(surface, pygame.Rect(x, y, w, height))
+    draw_text(surface, f"LEVEL UP!  Hero is now Lv.{party.level}",
+              x + 16, y + 10, GOLD, 24)
+    draw_text(surface, f"Points remaining: {party.pending_points}",
+              x + 16, y + 42, CYAN, 20)
+    for i, stat in enumerate(STAT_POINT_ORDER):
+        row_y = y + 72 + i * 28
+        color = GOLD if i == selected else WHITE
+        prefix = "> " if i == selected else "  "
+        draw_text(surface,
+                  f"{prefix}{STAT_POINT_LABELS[stat]}: {getattr(party, stat)}"
+                  f"   (+{STAT_POINT_GAINS[stat]} per point)",
+                  x + 16, row_y, color, 20)
+    line_y = y + 72 + len(STAT_POINT_ORDER) * 28 + 6
+    for skill in learned:
+        draw_text(surface, f"Learned {skill}!", x + 16, line_y, GREEN, 20)
+        line_y += 22
+    draw_text(surface, "Up/Down choose · ENTER spend point",
+              x + 16, y + height - 26, DIM, 16)

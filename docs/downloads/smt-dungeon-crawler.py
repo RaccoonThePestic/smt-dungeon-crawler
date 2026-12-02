@@ -375,6 +375,34 @@ def draw_enemy_info(surface, info, x, y, w):
               x + 16, y + 114, DIM, 14)
 
 
+def draw_levelup(surface, party, selected, x, y, w):
+    """Level-up allocation panel: new level, points remaining, the
+    four stats with current values and per-point gains, and any
+    skills just learned. `selected` is an index into
+    STAT_POINT_ORDER. Height grows with learned-skill lines."""
+    learned = list(getattr(party, "new_skills", []))
+    height = 222 + 22 * len(learned)
+    draw_panel(surface, pygame.Rect(x, y, w, height))
+    draw_text(surface, f"LEVEL UP!  Hero is now Lv.{party.level}",
+              x + 16, y + 10, GOLD, 24)
+    draw_text(surface, f"Points remaining: {party.pending_points}",
+              x + 16, y + 42, CYAN, 20)
+    for i, stat in enumerate(STAT_POINT_ORDER):
+        row_y = y + 72 + i * 28
+        color = GOLD if i == selected else WHITE
+        prefix = "> " if i == selected else "  "
+        draw_text(surface,
+                  f"{prefix}{STAT_POINT_LABELS[stat]}: {getattr(party, stat)}"
+                  f"   (+{STAT_POINT_GAINS[stat]} per point)",
+                  x + 16, row_y, color, 20)
+    line_y = y + 72 + len(STAT_POINT_ORDER) * 28 + 6
+    for skill in learned:
+        draw_text(surface, f"Learned {skill}!", x + 16, line_y, GREEN, 20)
+        line_y += 22
+    draw_text(surface, "Up/Down choose · ENTER spend point",
+              x + 16, y + height - 26, DIM, 16)
+
+
 # =====================================================================
 # SECTION 3 — demons, skills, affinities, fusion table
 # =====================================================================
@@ -859,6 +887,20 @@ def exp_for_level(level):
     return 20 * level * level
 
 
+# Stat points: levelling no longer raises stats automatically. Each
+# level awards POINTS_PER_LEVEL points the player spends on the
+# level-up screen (Game 'levelup' state). Per-point gains are
+# calibrated against the old automatic gains (+2 attack, +1 defense,
+# +10 max HP, +4 max MP per level): at these values 5 points is
+# worth roughly the same total (e.g. 2 attack + 1 defense + 1 HP +
+# 1 MP = +2/+1/+8/+4, a touch less HP than the old +10).
+POINTS_PER_LEVEL = 5
+STAT_POINT_GAINS = {"attack": 1, "defense": 1, "max_hp": 8, "max_mp": 4}
+STAT_POINT_ORDER = ["attack", "defense", "max_hp", "max_mp"]
+STAT_POINT_LABELS = {"attack": "Attack", "defense": "Defense",
+                     "max_hp": "Max HP", "max_mp": "Max MP"}
+
+
 class Party:
     MAX_DEMONS = 4
 
@@ -876,6 +918,8 @@ class Party:
         self.items = {"Medicine": 2, "Life Stone": 1}
         self.demons = []  # list[Demon], recruited allies
         self.skills = ["Agi", "Dia"]
+        self.pending_points = 0  # unspent stat points from level-ups
+        self.new_skills = []  # skills learned by the latest gain_exp
 
     def is_alive(self):
         return self.hp > 0
@@ -883,23 +927,45 @@ class Party:
     def gain_exp(self, amount):
         self.exp += int(amount)
         leveled = False
+        self.new_skills = []
         while self.exp >= exp_for_level(self.level):
             self.exp -= exp_for_level(self.level)
             self.level += 1
-            self.max_hp += 10
-            self.max_mp += 4
-            self.attack += 2
-            self.defense += 1
+            # No automatic stat gains: the player spends stat points
+            # on the level-up screen instead (see spend_point). The
+            # full HP/MP restore on level-up stays.
+            self.pending_points += POINTS_PER_LEVEL
             self.hp = self.max_hp
             self.mp = self.max_mp
             leveled = True
             if self.level == 3 and "Bufu" not in self.skills:
                 self.skills.append("Bufu")
+                self.new_skills.append("Bufu")
             if self.level == 5 and "Zio" not in self.skills:
                 self.skills.append("Zio")
+                self.new_skills.append("Zio")
             if self.level == 7 and "Hama" not in self.skills:
                 self.skills.append("Hama")
+                self.new_skills.append("Hama")
         return leveled
+
+    def spend_point(self, stat):
+        """Spend one pending stat point on `stat` (a STAT_POINT_GAINS
+        key). Raising max HP/MP raises current HP/MP by the same
+        amount. Returns True if a point was spent."""
+        if self.pending_points <= 0 or stat not in STAT_POINT_GAINS:
+            return False
+        gain = STAT_POINT_GAINS[stat]
+        if stat == "max_hp":
+            self.max_hp += gain
+            self.hp += gain
+        elif stat == "max_mp":
+            self.max_mp += gain
+            self.mp += gain
+        else:
+            setattr(self, stat, getattr(self, stat) + gain)
+        self.pending_points -= 1
+        return True
 
     def add_item(self, name, count=1):
         if name.startswith("Macca"):
@@ -974,6 +1040,7 @@ class Party:
         return {"level": self.level, "exp": self.exp, "hp": self.hp, "max_hp": self.max_hp,
                 "mp": self.mp, "max_mp": self.max_mp, "attack": self.attack,
                 "defense": self.defense, "macca": self.macca,
+                "pending_points": self.pending_points,
                 "items": dict(self.items), "skills": list(self.skills),
                 "demons": [d.to_dict() for d in self.demons]}
 
@@ -984,10 +1051,15 @@ class Party:
         p.hp = d.get("hp", p.max_hp); p.max_hp = d.get("max_hp", 60)
         p.mp = d.get("mp", p.max_mp); p.max_mp = d.get("max_mp", 25)
         # Older saves have no attack/defense: rebuild them from the
-        # level (gain_exp adds +2 attack / +1 defense per level), so a
-        # levelled hero doesn't load back with level-1 stats.
+        # level using the old automatic gains (+2 attack / +1 defense
+        # per level, from before stat points existed), so a levelled
+        # hero doesn't load back with level-1 stats.
         p.attack = d.get("attack", 12 + 2 * (p.level - 1))
         p.defense = d.get("defense", 6 + (p.level - 1))
+        # Unspent stat points (older saves have none). Points are
+        # normally spent on the level-up screen before explore
+        # resumes, but persist them so they can never be lost.
+        p.pending_points = d.get("pending_points", 0)
         p.macca = d.get("macca", 0); p.items = dict(d.get("items", {}))
         p.skills = list(d.get("skills", ["Agi", "Dia"]))
         p.demons = [Demon.from_dict(x, data=demon_data) for x in d.get("demons", [])]
@@ -2533,7 +2605,7 @@ class Game:
         self.player = Player()
         self.player.set_start(self.floor_map)
         self.floor_map.mark_visited(*self.player.pos)
-        self.state = "title"  # title, explore, battle, fusion, win, gameover
+        self.state = "title"  # title, explore, battle, fusion, levelup, win, gameover
         self.show_map = False
         self.log_lines = ["You enter the dungeon. Find the stairs down..."]
         self.battle = None
@@ -2546,6 +2618,7 @@ class Game:
         self.item_sub_idx = 0  # item-submenu position to return to from 'use_on'
         self.fusion_idx = 0
         self.fusion_selected = []
+        self.levelup_idx = 0  # selected stat on the level-up screen
         self.screen = None
         self.clock = None
         self.fx = []  # active battle animation effects (see _spawn_fx)
@@ -2668,13 +2741,22 @@ class Game:
                 self.state = "win"
                 self.log_lines.append("The Minotaur falls. You have conquered the dungeon!")
             else:
-                self.state = "explore"
+                self._after_battle()
                 self.log_lines.extend(self.battle.log[-2:])
         elif self.battle.state in ("recruited", "fled"):
-            self.state = "explore"
+            self._after_battle()
             self.log_lines.extend(self.battle.log[-2:])
         elif self.battle.state == "lose":
             self.state = "gameover"
+
+    def _after_battle(self):
+        """Return to explore — or to the level-up allocation screen
+        first, if the battle's EXP left stat points unspent."""
+        if self.party.pending_points > 0:
+            self.state = "levelup"
+            self.levelup_idx = 0
+        else:
+            self.state = "explore"
 
     # -- input ------------------------------------------------------------
     def handle_key(self, key):
@@ -2691,6 +2773,9 @@ class Game:
             return
         if self.state == "fusion":
             self._handle_fusion_key(key)
+            return
+        if self.state == "levelup":
+            self._handle_levelup_key(key)
             return
         if self.state == "battle":
             self._handle_battle_key(key)
@@ -2747,6 +2832,10 @@ class Game:
                 self.floor_map.mark_visited(*self.player.pos)
                 self.party = Party.from_dict(data["party"], demon_data=self.demon_defs)
                 self.log_lines.append("Game loaded.")
+                # A save with unspent stat points reopens allocation.
+                if self.party.pending_points > 0:
+                    self.state = "levelup"
+                    self.levelup_idx = 0
             return
         self._after_step(moved)
 
@@ -2958,6 +3047,21 @@ class Game:
                 else:
                     self.log_lines.append("Those two demons cannot fuse.")
                 self.fusion_selected = []
+                self.state = "explore"
+
+    def _handle_levelup_key(self, key):
+        """Level-up allocation: Up/Down pick a stat, Enter/Right
+        spends a point on it. The screen closes by itself when the
+        last point is spent. Esc does nothing — points must be
+        spent (and F5/F9 live in the explore branch, so they can't
+        fire here either)."""
+        if key == pygame.K_UP:
+            self.levelup_idx = (self.levelup_idx - 1) % len(STAT_POINT_ORDER)
+        elif key == pygame.K_DOWN:
+            self.levelup_idx = (self.levelup_idx + 1) % len(STAT_POINT_ORDER)
+        elif key in (pygame.K_RETURN, pygame.K_RIGHT):
+            self.party.spend_point(STAT_POINT_ORDER[self.levelup_idx])
+            if self.party.pending_points <= 0:
                 self.state = "explore"
 
     # -- battle fx (attack animations) ------------------------------------
@@ -3258,6 +3362,10 @@ class Game:
         draw_text(surface, "WASD move  Q/E strafe  M map  F fusion  F5 save", 580, 522, DIM, 16)
         if self.show_map:
             draw_automap(surface, self.floor_map, self.player, x=620, y=20)
+        if self.state == "levelup":
+            # Allocation panel over the dungeon view; the explore
+            # rendering above stays as the backdrop.
+            draw_levelup(surface, self.party, self.levelup_idx, x=240, y=90, w=480)
 
     def _render_battle(self, surface):
         # Layout (960x540): enemies 0..~220, command row 228..258,

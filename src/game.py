@@ -20,11 +20,11 @@ from .audio import AudioManager
 from .battle import Battle, roll_encounter, skill_needs_ally_target
 from .demon import Demon, FUSION_TABLE, SKILLS, merged_demon_defs
 from .map import FloorMap
-from .party import ITEMS, Party
+from .party import ITEMS, STAT_POINT_ORDER, Party
 from .player import Player
 from .raycaster import Raycaster, visible_markers
-from .ui import (draw_automap, draw_command_row, draw_enemy_info, draw_log,
-                 draw_menu, draw_panel, draw_party_grid, draw_status,
+from .ui import (draw_automap, draw_command_row, draw_enemy_info, draw_levelup,
+                 draw_log, draw_menu, draw_panel, draw_party_grid, draw_status,
                  draw_text, party_grid_slot_rect,
                  CYAN, DIM, GOLD, GREEN, RED, WHITE)
 
@@ -165,7 +165,7 @@ class Game:
         self.player = Player()
         self.player.set_start(self.floor_map)
         self.floor_map.mark_visited(*self.player.pos)
-        self.state = "title"  # title, explore, battle, fusion, win, gameover
+        self.state = "title"  # title, explore, battle, fusion, levelup, win, gameover
         self.show_map = False
         self.log_lines = ["You enter the dungeon. Find the stairs down..."]
         self.battle = None
@@ -178,6 +178,7 @@ class Game:
         self.item_sub_idx = 0  # item-submenu position to return to from 'use_on'
         self.fusion_idx = 0
         self.fusion_selected = []
+        self.levelup_idx = 0  # selected stat on the level-up screen
         self.screen = None
         self.clock = None
         self.fx = []  # active battle animation effects (see _spawn_fx)
@@ -300,13 +301,22 @@ class Game:
                 self.state = "win"
                 self.log_lines.append("The Minotaur falls. You have conquered the dungeon!")
             else:
-                self.state = "explore"
+                self._after_battle()
                 self.log_lines.extend(self.battle.log[-2:])
         elif self.battle.state in ("recruited", "fled"):
-            self.state = "explore"
+            self._after_battle()
             self.log_lines.extend(self.battle.log[-2:])
         elif self.battle.state == "lose":
             self.state = "gameover"
+
+    def _after_battle(self):
+        """Return to explore — or to the level-up allocation screen
+        first, if the battle's EXP left stat points unspent."""
+        if self.party.pending_points > 0:
+            self.state = "levelup"
+            self.levelup_idx = 0
+        else:
+            self.state = "explore"
 
     # -- input ------------------------------------------------------------
     def handle_key(self, key):
@@ -323,6 +333,9 @@ class Game:
             return
         if self.state == "fusion":
             self._handle_fusion_key(key)
+            return
+        if self.state == "levelup":
+            self._handle_levelup_key(key)
             return
         if self.state == "battle":
             self._handle_battle_key(key)
@@ -381,6 +394,10 @@ class Game:
                 self.floor_map.mark_visited(*self.player.pos)
                 self.party = Party.from_dict(data["party"], demon_data=self.demon_defs)
                 self.log_lines.append("Game loaded.")
+                # A save with unspent stat points reopens allocation.
+                if self.party.pending_points > 0:
+                    self.state = "levelup"
+                    self.levelup_idx = 0
             return
         self._after_step(moved)
 
@@ -592,6 +609,21 @@ class Game:
                 else:
                     self.log_lines.append("Those two demons cannot fuse.")
                 self.fusion_selected = []
+                self.state = "explore"
+
+    def _handle_levelup_key(self, key):
+        """Level-up allocation: Up/Down pick a stat, Enter/Right
+        spends a point on it. The screen closes by itself when the
+        last point is spent. Esc does nothing — points must be
+        spent (and F5/F9 live in the explore branch, so they can't
+        fire here either)."""
+        if key == pygame.K_UP:
+            self.levelup_idx = (self.levelup_idx - 1) % len(STAT_POINT_ORDER)
+        elif key == pygame.K_DOWN:
+            self.levelup_idx = (self.levelup_idx + 1) % len(STAT_POINT_ORDER)
+        elif key in (pygame.K_RETURN, pygame.K_RIGHT):
+            self.party.spend_point(STAT_POINT_ORDER[self.levelup_idx])
+            if self.party.pending_points <= 0:
                 self.state = "explore"
 
     # -- battle fx (attack animations) ------------------------------------
@@ -892,6 +924,10 @@ class Game:
         draw_text(surface, "WASD move  Q/E strafe  M map  F fusion  F5 save", 580, 522, DIM, 16)
         if self.show_map:
             draw_automap(surface, self.floor_map, self.player, x=620, y=20)
+        if self.state == "levelup":
+            # Allocation panel over the dungeon view; the explore
+            # rendering above stays as the backdrop.
+            draw_levelup(surface, self.party, self.levelup_idx, x=240, y=90, w=480)
 
     def _render_battle(self, surface):
         # Layout (960x540): enemies 0..~220, command row 228..258,

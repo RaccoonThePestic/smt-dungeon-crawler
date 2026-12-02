@@ -14,6 +14,20 @@ def exp_for_level(level):
     return 20 * level * level
 
 
+# Stat points: levelling no longer raises stats automatically. Each
+# level awards POINTS_PER_LEVEL points the player spends on the
+# level-up screen (Game 'levelup' state). Per-point gains are
+# calibrated against the old automatic gains (+2 attack, +1 defense,
+# +10 max HP, +4 max MP per level): at these values 5 points is
+# worth roughly the same total (e.g. 2 attack + 1 defense + 1 HP +
+# 1 MP = +2/+1/+8/+4, a touch less HP than the old +10).
+POINTS_PER_LEVEL = 5
+STAT_POINT_GAINS = {"attack": 1, "defense": 1, "max_hp": 8, "max_mp": 4}
+STAT_POINT_ORDER = ["attack", "defense", "max_hp", "max_mp"]
+STAT_POINT_LABELS = {"attack": "Attack", "defense": "Defense",
+                     "max_hp": "Max HP", "max_mp": "Max MP"}
+
+
 class Party:
     MAX_DEMONS = 4
 
@@ -31,6 +45,8 @@ class Party:
         self.items = {"Medicine": 2, "Life Stone": 1}
         self.demons = []  # list[Demon], recruited allies
         self.skills = ["Agi", "Dia"]
+        self.pending_points = 0  # unspent stat points from level-ups
+        self.new_skills = []  # skills learned by the latest gain_exp
 
     def is_alive(self):
         return self.hp > 0
@@ -38,23 +54,45 @@ class Party:
     def gain_exp(self, amount):
         self.exp += int(amount)
         leveled = False
+        self.new_skills = []
         while self.exp >= exp_for_level(self.level):
             self.exp -= exp_for_level(self.level)
             self.level += 1
-            self.max_hp += 10
-            self.max_mp += 4
-            self.attack += 2
-            self.defense += 1
+            # No automatic stat gains: the player spends stat points
+            # on the level-up screen instead (see spend_point). The
+            # full HP/MP restore on level-up stays.
+            self.pending_points += POINTS_PER_LEVEL
             self.hp = self.max_hp
             self.mp = self.max_mp
             leveled = True
             if self.level == 3 and "Bufu" not in self.skills:
                 self.skills.append("Bufu")
+                self.new_skills.append("Bufu")
             if self.level == 5 and "Zio" not in self.skills:
                 self.skills.append("Zio")
+                self.new_skills.append("Zio")
             if self.level == 7 and "Hama" not in self.skills:
                 self.skills.append("Hama")
+                self.new_skills.append("Hama")
         return leveled
+
+    def spend_point(self, stat):
+        """Spend one pending stat point on `stat` (a STAT_POINT_GAINS
+        key). Raising max HP/MP raises current HP/MP by the same
+        amount. Returns True if a point was spent."""
+        if self.pending_points <= 0 or stat not in STAT_POINT_GAINS:
+            return False
+        gain = STAT_POINT_GAINS[stat]
+        if stat == "max_hp":
+            self.max_hp += gain
+            self.hp += gain
+        elif stat == "max_mp":
+            self.max_mp += gain
+            self.mp += gain
+        else:
+            setattr(self, stat, getattr(self, stat) + gain)
+        self.pending_points -= 1
+        return True
 
     def add_item(self, name, count=1):
         if name.startswith("Macca"):
@@ -129,6 +167,7 @@ class Party:
         return {"level": self.level, "exp": self.exp, "hp": self.hp, "max_hp": self.max_hp,
                 "mp": self.mp, "max_mp": self.max_mp, "attack": self.attack,
                 "defense": self.defense, "macca": self.macca,
+                "pending_points": self.pending_points,
                 "items": dict(self.items), "skills": list(self.skills),
                 "demons": [d.to_dict() for d in self.demons]}
 
@@ -139,10 +178,15 @@ class Party:
         p.hp = d.get("hp", p.max_hp); p.max_hp = d.get("max_hp", 60)
         p.mp = d.get("mp", p.max_mp); p.max_mp = d.get("max_mp", 25)
         # Older saves have no attack/defense: rebuild them from the
-        # level (gain_exp adds +2 attack / +1 defense per level), so a
-        # levelled hero doesn't load back with level-1 stats.
+        # level using the old automatic gains (+2 attack / +1 defense
+        # per level, from before stat points existed), so a levelled
+        # hero doesn't load back with level-1 stats.
         p.attack = d.get("attack", 12 + 2 * (p.level - 1))
         p.defense = d.get("defense", 6 + (p.level - 1))
+        # Unspent stat points (older saves have none). Points are
+        # normally spent on the level-up screen before explore
+        # resumes, but persist them so they can never be lost.
+        p.pending_points = d.get("pending_points", 0)
         p.macca = d.get("macca", 0); p.items = dict(d.get("items", {}))
         p.skills = list(d.get("skills", ["Agi", "Dia"]))
         p.demons = [Demon.from_dict(x, data=demon_data) for x in d.get("demons", [])]
