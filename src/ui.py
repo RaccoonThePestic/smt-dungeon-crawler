@@ -263,7 +263,8 @@ def draw_levelup(surface, party, selected, x, y, w):
 
 
 def draw_heal_menu(surface, party, cost, selected, x, y, w):
-    """Healing-spring menu: the flat cost, who would be restored
+    """Healing-spring menu: the cost for the Hero's level
+    (game.heal_cost), who would be restored
     (Hero + every recruited demon, dead ones included), and the
     Heal / Leave choice. `selected` is 0 (Heal) or 1 (Leave).
     Height grows with the party size."""

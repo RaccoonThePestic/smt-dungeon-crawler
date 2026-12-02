@@ -2275,8 +2275,8 @@ class SmokeTest(unittest.TestCase):
     def test_heal_spring_restores_party(self):
         # Stepping on 'H' opens the heal menu; paying restores the
         # Hero and every demon (a 0-HP demon comes back) and
-        # deducts exactly HEAL_COST.
-        from src.game import HEAL_COST
+        # deducts exactly heal_cost(Hero level) — 50 at level 1.
+        from src.game import heal_cost
         game = self._heal_game()
         hurt = Demon("Kodama")
         hurt.hp, hurt.mp = 5, 1
@@ -2291,7 +2291,7 @@ class SmokeTest(unittest.TestCase):
         game.render(surf)  # heal menu over the dungeon view
         game.handle_key(pygame.K_RETURN)  # "Heal party" is selected
         self.assertEqual(game.state, "explore")
-        self.assertEqual(game.party.macca, 200 - HEAL_COST)
+        self.assertEqual(game.party.macca, 200 - heal_cost(1))
         self.assertEqual((game.party.hp, game.party.mp),
                          (game.party.max_hp, game.party.max_mp))
         self.assertEqual((hurt.hp, hurt.mp), (hurt.max_hp, hurt.max_mp))
@@ -2301,15 +2301,15 @@ class SmokeTest(unittest.TestCase):
     def test_heal_spring_no_charge_cases(self):
         # Can't afford it: nothing healed, nothing deducted. Already
         # full: also no charge. Both say so in the log.
-        from src.game import HEAL_COST
+        from src.game import heal_cost
         game = self._heal_game()
         game.party.hp = 10
-        game.party.macca = HEAL_COST - 1
+        game.party.macca = heal_cost(1) - 1
         self._step_onto_spring(game)
         game.handle_key(pygame.K_RETURN)
         self.assertEqual(game.state, "explore")
         self.assertEqual(game.party.hp, 10)
-        self.assertEqual(game.party.macca, HEAL_COST - 1)
+        self.assertEqual(game.party.macca, heal_cost(1) - 1)
         self.assertIn("Not enough Macca", game.log_lines[-1])
         # Full party (fresh game, everyone at max): no charge.
         game = self._heal_game()
@@ -2319,6 +2319,41 @@ class SmokeTest(unittest.TestCase):
         game.handle_key(pygame.K_RETURN)
         self.assertEqual(game.party.macca, 200)
         self.assertIn("already fully rested", game.log_lines[-1])
+
+    def test_heal_cost_scales_with_level(self):
+        # Price = 50 Macca at Hero level 1, +20 per level. A
+        # level-3 Hero pays 90 and still gets the full restore +
+        # revive; the can't-afford check uses the scaled price.
+        from src.game import heal_cost
+        self.assertEqual([heal_cost(lv) for lv in (1, 2, 3, 4, 5)],
+                         [50, 70, 90, 110, 130])
+        game = self._heal_game()
+        game.party.level = 3
+        dead = Demon("Pixie")
+        dead.hp, dead.mp = 0, 0
+        game.party.recruit(dead)
+        game.party.hp, game.party.mp = 12, 3
+        game.party.macca = 200
+        self._step_onto_spring(game)
+        game.handle_key(pygame.K_RETURN)  # "Heal party" is selected
+        self.assertEqual(game.state, "explore")
+        self.assertEqual(game.party.macca, 200 - 90)
+        self.assertEqual((game.party.hp, game.party.mp),
+                         (game.party.max_hp, game.party.max_mp))
+        self.assertEqual((dead.hp, dead.mp), (dead.max_hp, dead.max_mp))
+        self.assertTrue(dead.is_alive())
+        # 60 Macca would cover level 1 (50) but not level 3 (90).
+        game = self._heal_game()
+        game.party.level = 3
+        game.party.hp = 10
+        game.party.macca = 60
+        self._step_onto_spring(game)
+        game.handle_key(pygame.K_RETURN)
+        self.assertEqual(game.state, "explore")
+        self.assertEqual(game.party.hp, 10)
+        self.assertEqual(game.party.macca, 60)
+        self.assertIn("Not enough Macca", game.log_lines[-1])
+        self.assertIn("90", game.log_lines[-1])
 
     def test_heal_spring_guard_and_reopen(self):
         # Esc (or Leave) closes without healing; standing on the

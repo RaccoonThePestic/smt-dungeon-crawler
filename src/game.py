@@ -36,7 +36,14 @@ BATTLE_MENU = ["FIGHT", "SKILL", "TALK", "ITEM", "ANALYZE", "FLEE"]
 DEMON_MENU = ["FIGHT", "SKILL", "DEFEND"]
 TALK_MENU = ["Be friendly", "Offer 20 Macca", "Threaten"]
 ENCOUNTER_CHANCE = 1 / 7
-HEAL_COST = 50  # Macca for a full party HP/MP restore at a healing spring ('H')
+HEAL_BASE_COST = 50  # Macca for a full party HP/MP restore at a healing spring ('H') at Hero level 1
+HEAL_COST_PER_LEVEL = 20  # extra Macca per Hero level above 1
+
+
+def heal_cost(level):
+    """Healing-spring price for a Hero of `level`: 50 Macca at
+    level 1, +20 per level after that (70 at level 2, 90 at 3…)."""
+    return HEAL_BASE_COST + HEAL_COST_PER_LEVEL * (level - 1)
 INTRO_DURATION = 0.7  # seconds: enemies scale/fade in at battle start
 
 # Battle fx (attack animations): colours per skill element, and the
@@ -677,10 +684,10 @@ class Game:
 
     def _handle_heal_key(self, key):
         """Healing spring: Up/Down picks Heal/Leave, Enter confirms,
-        Esc leaves. Healing pays HEAL_COST and fully restores the
-        Hero and every recruited demon — including demons at 0 HP,
-        who come back. Nothing is charged when the party is already
-        full or the player can't afford it."""
+        Esc leaves. Healing pays heal_cost(Hero level) and fully
+        restores the Hero and every recruited demon — including
+        demons at 0 HP, who come back. Nothing is charged when the
+        party is already full or the player can't afford it."""
         if key == pygame.K_ESCAPE:
             self.state = "explore"
             return
@@ -692,20 +699,21 @@ class Game:
             if self.heal_idx == 1:  # Leave
                 self.state = "explore"
                 return
+            cost = heal_cost(self.party.level)
             if self._party_fully_rested():
                 self.log_lines.append("The party is already fully rested.")
-            elif self.party.macca < HEAL_COST:
+            elif self.party.macca < cost:
                 self.log_lines.append(
-                    f"Not enough Macca — the spring costs {HEAL_COST}.")
+                    f"Not enough Macca — the spring costs {cost}.")
             else:
-                self.party.macca -= HEAL_COST
+                self.party.macca -= cost
                 self.party.hp = self.party.max_hp
                 self.party.mp = self.party.max_mp
                 for demon in self.party.demons:
                     demon.hp = demon.max_hp
                     demon.mp = demon.max_mp
                 self.log_lines.append(
-                    f"The spring restores the party. (-{HEAL_COST} Macca)")
+                    f"The spring restores the party. (-{cost} Macca)")
                 self.audio.play_sfx("chest")
             self.state = "explore"
 
@@ -1054,7 +1062,8 @@ class Game:
                                x=60, y=40, w=840, h=420)
         if self.state == "heal":
             # Healing-spring menu over the dungeon view, same backdrop.
-            draw_heal_menu(surface, self.party, HEAL_COST, self.heal_idx,
+            draw_heal_menu(surface, self.party,
+                           heal_cost(self.party.level), self.heal_idx,
                            x=240, y=90, w=480)
 
     def _render_battle(self, surface):
